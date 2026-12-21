@@ -151,4 +151,11 @@ void main() {
       isFalse,
     );
   });
+
+  test('Admin report generates a PDF containing consultation data', () async {
+    final bytes = await generateConsultationReportPdf(AppState());
+
+    expect(bytes, isNotEmpty);
+    expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+  });
 }

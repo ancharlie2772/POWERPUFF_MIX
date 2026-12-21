@@ -1,4 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 
 void main() {
   runApp(const ConsultationApp());
@@ -1615,8 +1620,103 @@ class AdminRecordsPage extends StatelessWidget {
   }
 }
 
-class AdminReportsPage extends StatelessWidget {
+Future<Uint8List> generateConsultationReportPdf(AppState state) async {
+  int count(BookingStatus status) =>
+      state.requests.where((request) => request.status == status).length;
+
+  final pdf = pw.Document();
+  final generatedAt = DateTime.now().toLocal().toString().substring(0, 16);
+  pdf.addPage(
+    pw.MultiPage(
+      pageFormat: PdfPageFormat.a4.landscape,
+      build: (_) => [
+        pw.Text(
+          'Student Consultation Booking System',
+          style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
+        ),
+        pw.SizedBox(height: 4),
+        pw.Text('Consultation Report  |  Generated: $generatedAt'),
+        pw.SizedBox(height: 16),
+        pw.TableHelper.fromTextArray(
+          headers: const [
+            'Total',
+            'Pending',
+            'Approved',
+            'Completed',
+            'Rejected',
+            'Cancelled',
+          ],
+          data: [
+            [
+              '${state.requests.length}',
+              '${count(BookingStatus.pending)}',
+              '${count(BookingStatus.approved)}',
+              '${count(BookingStatus.completed)}',
+              '${count(BookingStatus.rejected)}',
+              '${count(BookingStatus.cancelled)}',
+            ],
+          ],
+          headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+          headerDecoration: const pw.BoxDecoration(color: PdfColors.grey300),
+          cellAlignment: pw.Alignment.center,
+        ),
+        pw.SizedBox(height: 20),
+        pw.Text(
+          'Consultation Records',
+          style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
+        ),
+        pw.SizedBox(height: 8),
+        pw.TableHelper.fromTextArray(
+          headers: const [
+            'Student',
+            'Lecturer',
+            'Date',
+            'Time',
+            'Topic',
+            'Type',
+            'Status',
+          ],
+          data: state.requests.map((request) {
+            final slot = state.slotById(request.slotId);
+            return [
+              state.userById(request.studentId).name,
+              state.userById(slot.lecturerId).name,
+              dateLabel(slot.date),
+              '${slot.startTime}-${slot.endTime}',
+              request.topic,
+              modeLabel(request.mode),
+              statusLabel(request.status),
+            ];
+          }).toList(),
+          headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+          headerDecoration: const pw.BoxDecoration(color: PdfColors.grey300),
+          cellStyle: const pw.TextStyle(fontSize: 8),
+          cellAlignment: pw.Alignment.centerLeft,
+          columnWidths: {
+            0: const pw.FlexColumnWidth(1.2),
+            1: const pw.FlexColumnWidth(1.2),
+            2: const pw.FlexColumnWidth(0.9),
+            3: const pw.FlexColumnWidth(1),
+            4: const pw.FlexColumnWidth(2),
+            5: const pw.FlexColumnWidth(1),
+            6: const pw.FlexColumnWidth(0.9),
+          },
+        ),
+      ],
+    ),
+  );
+  return pdf.save();
+}
+
+class AdminReportsPage extends StatefulWidget {
   const AdminReportsPage({super.key});
+
+  @override
+  State<AdminReportsPage> createState() => _AdminReportsPageState();
+}
+
+class _AdminReportsPageState extends State<AdminReportsPage> {
+  bool generating = false;
 
   @override
   Widget build(BuildContext context) {
@@ -1643,19 +1743,52 @@ class AdminReportsPage extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
-            onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Report summary generated from stored consultation records.',
-                ),
-              ),
-            ),
-            icon: const Icon(Icons.description),
-            label: const Text('Generate Report'),
+            onPressed: generating ? null : () => _generateReport(state),
+            icon: generating
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.picture_as_pdf),
+            label: Text(generating ? 'Generating PDF...' : 'Generate PDF'),
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _generateReport(AppState state) async {
+    setState(() => generating = true);
+    try {
+      final bytes = await generateConsultationReportPdf(state);
+      final timestamp = DateTime.now()
+          .toLocal()
+          .toIso8601String()
+          .replaceAll(':', '-')
+          .replaceAll('.', '-');
+      final downloaded = await Printing.sharePdf(
+        bytes: bytes,
+        filename: 'consultation_report_$timestamp.pdf',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            downloaded
+                ? 'PDF downloaded. Open it to print.'
+                : 'The PDF could not be downloaded.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not generate the report PDF: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => generating = false);
+    }
   }
 }
 

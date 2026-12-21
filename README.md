@@ -12,6 +12,7 @@ A browser-based Flutter web application for student consultation booking.
 - Double-booking prevention for active requests
 - Face-to-Face and Online consultation types
 - Administrator account management, records and report summaries
+- Admin report generation as a downloadable PDF for printing
 
 ## Demo Accounts
 
