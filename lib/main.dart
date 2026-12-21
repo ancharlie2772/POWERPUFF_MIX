@@ -86,23 +86,95 @@ class AppState extends ChangeNotifier {
 
   void _seedData() {
     users.addAll([
-      AppUser(id: 'student-1', name: 'Student A', email: 'student@uum.edu', password: 'student123', role: UserRole.student, matricNo: '290001'),
-      AppUser(id: 'student-2', name: 'Student B', email: 'student2@uum.edu', password: 'student123', role: UserRole.student, matricNo: '290002'),
-      AppUser(id: 'lecturer-1', name: 'Dr. Lecturer A', email: 'lecturer@uum.edu', password: 'lecturer123', role: UserRole.lecturer, staffId: 'L001', department: 'SOC', office: 'B13'),
-      AppUser(id: 'lecturer-2', name: 'Dr. Lecturer B', email: 'lecturer2@uum.edu', password: 'lecturer123', role: UserRole.lecturer, staffId: 'L002', department: 'SOC', office: 'B14'),
-      AppUser(id: 'admin-1', name: 'System Admin', email: 'admin@uum.edu', password: 'admin123', role: UserRole.admin),
+      AppUser(
+        id: 'student-1',
+        name: 'Student A',
+        email: 'student@uum.edu',
+        password: 'student123',
+        role: UserRole.student,
+        matricNo: '290001',
+      ),
+      AppUser(
+        id: 'student-2',
+        name: 'Student B',
+        email: 'student2@uum.edu',
+        password: 'student123',
+        role: UserRole.student,
+        matricNo: '290002',
+      ),
+      AppUser(
+        id: 'lecturer-1',
+        name: 'Dr. Lecturer A',
+        email: 'lecturer@uum.edu',
+        password: 'lecturer123',
+        role: UserRole.lecturer,
+        staffId: 'L001',
+        department: 'SOC',
+        office: 'B13',
+      ),
+      AppUser(
+        id: 'lecturer-2',
+        name: 'Dr. Lecturer B',
+        email: 'lecturer2@uum.edu',
+        password: 'lecturer123',
+        role: UserRole.lecturer,
+        staffId: 'L002',
+        department: 'SOC',
+        office: 'B14',
+      ),
+      AppUser(
+        id: 'admin-1',
+        name: 'System Admin',
+        email: 'admin@uum.edu',
+        password: 'admin123',
+        role: UserRole.admin,
+      ),
     ]);
     slots.addAll([
-      ConsultationSlot(id: 'slot-1', lecturerId: 'lecturer-1', date: DateTime(2026, 12, 22), startTime: '09:00', endTime: '09:30', mode: ConsultationMode.online, meetingLink: 'https://example.com/meeting-a'),
-      ConsultationSlot(id: 'slot-2', lecturerId: 'lecturer-1', date: DateTime(2026, 12, 23), startTime: '14:00', endTime: '14:30', mode: ConsultationMode.faceToFace, location: 'Room B-12'),
-      ConsultationSlot(id: 'slot-3', lecturerId: 'lecturer-2', date: DateTime(2026, 12, 24), startTime: '11:00', endTime: '11:30', mode: ConsultationMode.faceToFace, location: 'Room C-03'),
+      ConsultationSlot(
+        id: 'slot-1',
+        lecturerId: 'lecturer-1',
+        date: DateTime(2026, 12, 22),
+        startTime: '09:00',
+        endTime: '09:30',
+        mode: ConsultationMode.online,
+        meetingLink: 'https://example.com/meeting-a',
+      ),
+      ConsultationSlot(
+        id: 'slot-2',
+        lecturerId: 'lecturer-1',
+        date: DateTime(2026, 12, 23),
+        startTime: '14:00',
+        endTime: '14:30',
+        mode: ConsultationMode.faceToFace,
+        location: 'Room B-12',
+      ),
+      ConsultationSlot(
+        id: 'slot-3',
+        lecturerId: 'lecturer-2',
+        date: DateTime(2026, 12, 24),
+        startTime: '11:00',
+        endTime: '11:30',
+        mode: ConsultationMode.faceToFace,
+        location: 'Room C-03',
+      ),
     ]);
-    requests.add(ConsultationRequest(id: 'request-1', studentId: 'student-1', slotId: 'slot-1', topic: 'Project requirements', mode: ConsultationMode.online, status: BookingStatus.pending));
+    requests.add(
+      ConsultationRequest(
+        id: 'request-1',
+        studentId: 'student-1',
+        slotId: 'slot-1',
+        topic: 'Project requirements',
+        mode: ConsultationMode.online,
+        status: BookingStatus.pending,
+      ),
+    );
   }
 
   AppUser? login(String email, String password) {
     for (final user in users) {
-      if (user.email.toLowerCase() == email.trim().toLowerCase() && user.password == password) {
+      if (user.email.toLowerCase() == email.trim().toLowerCase() &&
+          user.password == password) {
         currentUser = user;
         notifyListeners();
         return user;
@@ -124,46 +196,82 @@ class AppState extends ChangeNotifier {
     String? location,
     String? meetingLink,
   }) {
-    if (currentUser?.role != UserRole.lecturer) return 'Only lecturers can create slots.';
-    if (startTime.compareTo(endTime) >= 0) return 'End time must be after start time.';
-    if (mode == ConsultationMode.faceToFace && (location == null || location.trim().isEmpty)) return 'A physical location is required.';
-    if (mode == ConsultationMode.online && (meetingLink == null || meetingLink.trim().isEmpty)) return 'A meeting link is required.';
-    slots.add(ConsultationSlot(
-      id: 'slot-${slots.length + 1}',
-      lecturerId: currentUser!.id,
-      date: date,
-      startTime: startTime,
-      endTime: endTime,
-      mode: mode,
-      location: location?.trim(),
-      meetingLink: meetingLink?.trim(),
-    ));
+    if (currentUser?.role != UserRole.lecturer) {
+      return 'Only lecturers can create slots.';
+    }
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final selectedDate = DateTime(date.year, date.month, date.day);
+    if (selectedDate.isBefore(today)) {
+      return 'Slot date cannot be in the past.';
+    }
+    if (startTime.compareTo(endTime) >= 0) {
+      return 'End time must be after start time.';
+    }
+    if (mode == ConsultationMode.faceToFace &&
+        (location == null || location.trim().isEmpty)) {
+      return 'A physical location is required.';
+    }
+    if (mode == ConsultationMode.online &&
+        (meetingLink == null || meetingLink.trim().isEmpty)) {
+      return 'A meeting link is required.';
+    }
+    if (mode == ConsultationMode.online) {
+      final uri = Uri.tryParse(meetingLink!.trim());
+      if (uri == null ||
+          !uri.hasScheme ||
+          (uri.scheme != 'http' && uri.scheme != 'https'))
+        return 'A valid http or https meeting link is required.';
+    }
+    slots.add(
+      ConsultationSlot(
+        id: 'slot-${slots.length + 1}',
+        lecturerId: currentUser!.id,
+        date: date,
+        startTime: startTime,
+        endTime: endTime,
+        mode: mode,
+        location: location?.trim(),
+        meetingLink: meetingLink?.trim(),
+      ),
+    );
     notifyListeners();
     return null;
   }
 
-  bool slotIsActive(String slotId) => requests.any((request) =>
-      request.slotId == slotId &&
-      (request.status == BookingStatus.pending || request.status == BookingStatus.approved));
+  bool slotIsActive(String slotId) => requests.any(
+    (request) =>
+        request.slotId == slotId &&
+        (request.status == BookingStatus.pending ||
+            request.status == BookingStatus.approved ||
+            request.status == BookingStatus.completed),
+  );
 
   String? requestBooking({
     required String slotId,
     required String topic,
     required ConsultationMode mode,
   }) {
-    if (currentUser?.role != UserRole.student) return 'Only students can make bookings.';
+    if (currentUser?.role != UserRole.student)
+      return 'Only students can make bookings.';
     if (topic.trim().isEmpty) return 'Topic is required.';
-    if (slotIsActive(slotId)) return 'This consultation slot is no longer available.';
+    if (!slots.any((slot) => slot.id == slotId))
+      return 'The selected consultation slot does not exist.';
+    if (slotIsActive(slotId))
+      return 'This consultation slot is no longer available.';
     final slot = slots.firstWhere((item) => item.id == slotId);
-    if (slot.mode != mode) return 'Please select the consultation type offered for this slot.';
-    requests.add(ConsultationRequest(
-      id: 'request-${requests.length + 1}',
-      studentId: currentUser!.id,
-      slotId: slotId,
-      topic: topic.trim(),
-      mode: mode,
-      status: BookingStatus.pending,
-    ));
+    if (slot.mode != mode)
+      return 'Please select the consultation type offered for this slot.';
+    requests.add(
+      ConsultationRequest(
+        id: 'request-${requests.length + 1}',
+        studentId: currentUser!.id,
+        slotId: slotId,
+        topic: topic.trim(),
+        mode: mode,
+        status: BookingStatus.pending,
+      ),
+    );
     notifyListeners();
     return null;
   }
@@ -186,8 +294,27 @@ class AppState extends ChangeNotifier {
   }
 
   bool setRequestStatus(String requestId, BookingStatus status) {
+    final matches = requests.where((item) => item.id == requestId);
+    if (matches.isEmpty) return false;
+    final request = matches.first;
+    final slotMatches = slots.where((item) => item.id == request.slotId);
+    if (slotMatches.isEmpty) return false;
+    final slot = slotMatches.first;
+
+    if (status == BookingStatus.cancelled) {
+      if (currentUser?.role != UserRole.student ||
+          request.studentId != currentUser!.id) {
+        return false;
+      }
+    } else {
+      if (currentUser?.role != UserRole.lecturer ||
+          slot.lecturerId != currentUser!.id) {
+        return false;
+      }
+    }
+
     if (!canTransition(requestId, status)) return false;
-    requests.firstWhere((item) => item.id == requestId).status = status;
+    request.status = status;
     notifyListeners();
     return true;
   }
@@ -203,25 +330,32 @@ class AppState extends ChangeNotifier {
     String? office,
   }) {
     if (currentUser?.role != UserRole.admin) return 'Admin access is required.';
-    if (name.trim().isEmpty || email.trim().isEmpty || password.isEmpty) return 'Name, email and password are required.';
-    if (users.any((user) => user.email.toLowerCase() == email.trim().toLowerCase())) return 'An account with this email already exists.';
-    users.add(AppUser(
-      id: '${role.name}-${users.length + 1}',
-      name: name.trim(),
-      email: email.trim(),
-      password: password,
-      role: role,
-      matricNo: matricNo?.trim(),
-      staffId: staffId?.trim(),
-      department: department?.trim(),
-      office: office?.trim(),
-    ));
+    if (name.trim().isEmpty || email.trim().isEmpty || password.isEmpty)
+      return 'Name, email and password are required.';
+    if (users.any(
+      (user) => user.email.toLowerCase() == email.trim().toLowerCase(),
+    ))
+      return 'An account with this email already exists.';
+    users.add(
+      AppUser(
+        id: '${role.name}-${users.length + 1}',
+        name: name.trim(),
+        email: email.trim(),
+        password: password,
+        role: role,
+        matricNo: matricNo?.trim(),
+        staffId: staffId?.trim(),
+        department: department?.trim(),
+        office: office?.trim(),
+      ),
+    );
     notifyListeners();
     return null;
   }
 
   AppUser userById(String id) => users.firstWhere((user) => user.id == id);
-  ConsultationSlot slotById(String id) => slots.firstWhere((slot) => slot.id == id);
+  ConsultationSlot slotById(String id) =>
+      slots.firstWhere((slot) => slot.id == id);
 }
 
 class ConsultationApp extends StatefulWidget {
@@ -263,11 +397,8 @@ class _ConsultationAppState extends State<ConsultationApp> {
 }
 
 class AppScope extends InheritedNotifier<AppState> {
-  const AppScope({
-    super.key,
-    required AppState state,
-    required super.child,
-  }) : super(notifier: state);
+  const AppScope({super.key, required AppState state, required super.child})
+    : super(notifier: state);
 
   static AppState of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;
@@ -317,12 +448,17 @@ class _LoginPageState extends State<LoginPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.school_rounded, size: 52, color: Color(0xFF172A54)),
+                    const Icon(
+                      Icons.school_rounded,
+                      size: 52,
+                      color: Color(0xFF172A54),
+                    ),
                     const SizedBox(height: 12),
                     Text(
                       'Student Consultation\nBooking System',
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 28),
                     TextField(
@@ -413,31 +549,41 @@ class _RoleShellState extends State<RoleShell> {
           ),
         ],
       ),
-      drawer: wide ? null : NavigationDrawer(
-        selectedIndex: selectedIndex,
-        onDestinationSelected: (index) => setState(() => selectedIndex = index),
-        children: destinations.map((item) => NavigationDrawerDestination(
-          icon: Icon(item.icon),
-          selectedIcon: Icon(item.selectedIcon),
-          label: Text(item.label),
-        )).toList(),
-      ),
+      drawer: wide
+          ? null
+          : NavigationDrawer(
+              selectedIndex: selectedIndex,
+              onDestinationSelected: (index) =>
+                  setState(() => selectedIndex = index),
+              children: destinations
+                  .map(
+                    (item) => NavigationDrawerDestination(
+                      icon: Icon(item.icon),
+                      selectedIcon: Icon(item.selectedIcon),
+                      label: Text(item.label),
+                    ),
+                  )
+                  .toList(),
+            ),
       body: Row(
         children: [
           if (wide)
             NavigationRail(
               selectedIndex: selectedIndex,
               labelType: NavigationRailLabelType.all,
-              onDestinationSelected: (index) => setState(() => selectedIndex = index),
-              destinations: destinations.map((item) => NavigationRailDestination(
-                icon: Icon(item.icon),
-                selectedIcon: Icon(item.selectedIcon),
-                label: Text(item.label),
-              )).toList(),
+              onDestinationSelected: (index) =>
+                  setState(() => selectedIndex = index),
+              destinations: destinations
+                  .map(
+                    (item) => NavigationRailDestination(
+                      icon: Icon(item.icon),
+                      selectedIcon: Icon(item.selectedIcon),
+                      label: Text(item.label),
+                    ),
+                  )
+                  .toList(),
             ),
-          Expanded(
-            child: destinations[selectedIndex].page,
-          ),
+          Expanded(child: destinations[selectedIndex].page),
         ],
       ),
     );
@@ -448,21 +594,66 @@ class _RoleShellState extends State<RoleShell> {
     switch (role) {
       case UserRole.student:
         return const [
-          _Destination(icon: Icons.calendar_month_outlined, selectedIcon: Icons.calendar_month, label: 'Available Slots', page: AvailableSlotsPage()),
-          _Destination(icon: Icons.description_outlined, selectedIcon: Icons.description, label: 'My Requests', page: StudentRequestsPage()),
+          _Destination(
+            icon: Icons.calendar_month_outlined,
+            selectedIcon: Icons.calendar_month,
+            label: 'Available Slots',
+            page: AvailableSlotsPage(),
+          ),
+          _Destination(
+            icon: Icons.description_outlined,
+            selectedIcon: Icons.description,
+            label: 'My Requests',
+            page: StudentRequestsPage(),
+          ),
         ];
       case UserRole.lecturer:
         return const [
-          _Destination(icon: Icons.add_circle_outline, selectedIcon: Icons.add_circle, label: 'Create Slot', page: CreateSlotPage()),
-          _Destination(icon: Icons.inbox_outlined, selectedIcon: Icons.inbox, label: 'Manage Requests', page: LecturerRequestsPage()),
-          _Destination(icon: Icons.event_available_outlined, selectedIcon: Icons.event_available, label: 'Upcoming', page: LecturerUpcomingPage()),
+          _Destination(
+            icon: Icons.add_circle_outline,
+            selectedIcon: Icons.add_circle,
+            label: 'Create Slot',
+            page: CreateSlotPage(),
+          ),
+          _Destination(
+            icon: Icons.inbox_outlined,
+            selectedIcon: Icons.inbox,
+            label: 'Manage Requests',
+            page: LecturerRequestsPage(),
+          ),
+          _Destination(
+            icon: Icons.event_available_outlined,
+            selectedIcon: Icons.event_available,
+            label: 'Upcoming',
+            page: LecturerUpcomingPage(),
+          ),
         ];
       case UserRole.admin:
         return const [
-          _Destination(icon: Icons.dashboard_outlined, selectedIcon: Icons.dashboard, label: 'Dashboard', page: AdminDashboardPage()),
-          _Destination(icon: Icons.people_outline, selectedIcon: Icons.people, label: 'Accounts', page: AdminAccountsPage()),
-          _Destination(icon: Icons.article_outlined, selectedIcon: Icons.article, label: 'Records', page: AdminRecordsPage()),
-          _Destination(icon: Icons.assessment_outlined, selectedIcon: Icons.assessment, label: 'Reports', page: AdminReportsPage()),
+          _Destination(
+            icon: Icons.dashboard_outlined,
+            selectedIcon: Icons.dashboard,
+            label: 'Dashboard',
+            page: AdminDashboardPage(),
+          ),
+          _Destination(
+            icon: Icons.people_outline,
+            selectedIcon: Icons.people,
+            label: 'Accounts',
+            page: AdminAccountsPage(),
+          ),
+          _Destination(
+            icon: Icons.article_outlined,
+            selectedIcon: Icons.article,
+            label: 'Records',
+            page: AdminRecordsPage(),
+          ),
+          _Destination(
+            icon: Icons.assessment_outlined,
+            selectedIcon: Icons.assessment,
+            label: 'Reports',
+            page: AdminReportsPage(),
+          ),
         ];
     }
   }
@@ -504,11 +695,7 @@ String dateLabel(DateTime date) =>
     '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
 
 class PageScaffold extends StatelessWidget {
-  const PageScaffold({
-    super.key,
-    required this.title,
-    required this.child,
-  });
+  const PageScaffold({super.key, required this.title, required this.child});
 
   final String title;
   final Widget child;
@@ -522,7 +709,11 @@ class PageScaffold extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+            Text(
+              title,
+              style: Theme.of(context).textTheme.headlineSmall
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
             const SizedBox(height: 16),
             child,
           ],
@@ -546,16 +737,24 @@ class _AvailableSlotsPageState extends State<AvailableSlotsPage> {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    final lecturers = state.users.where((user) => user.role == UserRole.lecturer).toList();
-    var slots = state.slots.where((slot) => !state.slotIsActive(slot.id)).toList();
+    final lecturers = state.users
+        .where((user) => user.role == UserRole.lecturer)
+        .toList();
+    var slots = state.slots
+        .where((slot) => !state.slotIsActive(slot.id))
+        .toList();
     if (lecturerFilter != 'All') {
       slots = slots.where((slot) => slot.lecturerId == lecturerFilter).toList();
     }
     if (dateFilter != null) {
-      slots = slots.where((slot) =>
-          slot.date.year == dateFilter!.year &&
-          slot.date.month == dateFilter!.month &&
-          slot.date.day == dateFilter!.day).toList();
+      slots = slots
+          .where(
+            (slot) =>
+                slot.date.year == dateFilter!.year &&
+                slot.date.month == dateFilter!.month &&
+                slot.date.day == dateFilter!.day,
+          )
+          .toList();
     }
 
     return PageScaffold(
@@ -572,16 +771,22 @@ class _AvailableSlotsPageState extends State<AvailableSlotsPage> {
                 width: 220,
                 child: DropdownButtonFormField<String>(
                   initialValue: lecturerFilter,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Lecturer',
                     border: OutlineInputBorder(),
                   ),
                   items: [
-                    const DropdownMenuItem(value: 'All', child: Text('All lecturers')),
-                    ...lecturers.map((lecturer) => DropdownMenuItem(
-                          value: lecturer.id,
-                          child: Text(lecturer.name),
-                        )),
+                    const DropdownMenuItem(
+                      value: 'All',
+                      child: Text('All lecturers'),
+                    ),
+                    ...lecturers.map(
+                      (lecturer) => DropdownMenuItem(
+                        value: lecturer.id,
+                        child: Text(lecturer.name),
+                      ),
+                    ),
                   ],
                   onChanged: (value) => setState(() => lecturerFilter = value!),
                 ),
@@ -597,24 +802,37 @@ class _AvailableSlotsPageState extends State<AvailableSlotsPage> {
                   if (date != null) setState(() => dateFilter = date);
                 },
                 icon: const Icon(Icons.calendar_today),
-                label: Text(dateFilter == null ? 'Select date' : dateLabel(dateFilter!)),
+                label: Text(
+                  dateFilter == null ? 'Select date' : dateLabel(dateFilter!),
+                ),
               ),
               if (dateFilter != null)
-                TextButton(onPressed: () => setState(() => dateFilter = null), child: const Text('Clear date')),
+                TextButton(
+                  onPressed: () => setState(() => dateFilter = null),
+                  child: const Text('Clear date'),
+                ),
             ],
           ),
           const SizedBox(height: 16),
           if (slots.isEmpty)
-            const Card(child: ListTile(title: Text('No available slots match your filters.')))
+            const Card(
+              child: ListTile(
+                title: Text('No available slots match your filters.'),
+              ),
+            )
           else
             ...slots.map((slot) {
               final lecturer = state.userById(slot.lecturerId);
               return Card(
                 margin: const EdgeInsets.only(bottom: 10),
                 child: ListTile(
-                  leading: CircleAvatar(child: Text(lecturer.name.characters.first)),
+                  leading: CircleAvatar(
+                    child: Text(lecturer.name.characters.first),
+                  ),
                   title: Text(lecturer.name),
-                  subtitle: Text('${dateLabel(slot.date)}  |  ${slot.startTime}-${slot.endTime}\n${modeLabel(slot.mode)}  |  ${slot.mode == ConsultationMode.online ? slot.meetingLink : slot.location}'),
+                  subtitle: Text(
+                    '${dateLabel(slot.date)}  |  ${slot.startTime}-${slot.endTime}\n${modeLabel(slot.mode)}  |  ${slot.mode == ConsultationMode.online ? slot.meetingLink : slot.location}',
+                  ),
                   isThreeLine: true,
                   trailing: FilledButton(
                     onPressed: () => _openRequest(context, slot),
@@ -629,17 +847,19 @@ class _AvailableSlotsPageState extends State<AvailableSlotsPage> {
   }
 
   void _openRequest(BuildContext context, ConsultationSlot slot) {
+    final state = AppScope.of(context);
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => RequestDialog(slot: slot),
+      builder: (dialogContext) => RequestDialog(slot: slot, state: state),
     );
   }
 }
 
 class RequestDialog extends StatefulWidget {
-  const RequestDialog({super.key, required this.slot});
+  const RequestDialog({super.key, required this.slot, required this.state});
 
   final ConsultationSlot slot;
+  final AppState state;
 
   @override
   State<RequestDialog> createState() => _RequestDialogState();
@@ -657,7 +877,7 @@ class _RequestDialogState extends State<RequestDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = widget.state;
     final lecturer = state.userById(widget.slot.lecturerId);
     return AlertDialog(
       title: const Text('Request Consultation'),
@@ -668,7 +888,9 @@ class _RequestDialogState extends State<RequestDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('${lecturer.name}  |  ${dateLabel(widget.slot.date)}'),
-            Text('${widget.slot.startTime}-${widget.slot.endTime}  |  ${modeLabel(widget.slot.mode)}'),
+            Text(
+              '${widget.slot.startTime}-${widget.slot.endTime}  |  ${modeLabel(widget.slot.mode)}',
+            ),
             const SizedBox(height: 16),
             TextField(
               controller: topicController,
@@ -686,7 +908,10 @@ class _RequestDialogState extends State<RequestDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
         FilledButton(
           onPressed: () {
             final result = state.requestBooking(
@@ -699,7 +924,11 @@ class _RequestDialogState extends State<RequestDialog> {
             } else {
               Navigator.pop(context);
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Consultation request submitted with Pending status.')),
+                const SnackBar(
+                  content: Text(
+                    'Consultation request submitted with Pending status.',
+                  ),
+                ),
               );
             }
           },
@@ -716,13 +945,16 @@ class StudentRequestsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    final requests = state.requests.where((request) =>
-        request.studentId == state.currentUser!.id).toList();
+    final requests = state.requests
+        .where((request) => request.studentId == state.currentUser!.id)
+        .toList();
 
     return PageScaffold(
       title: 'My Requests',
       child: requests.isEmpty
-          ? const Card(child: ListTile(title: Text('No consultation requests yet.')))
+          ? const Card(
+              child: ListTile(title: Text('No consultation requests yet.')),
+            )
           : Column(
               children: requests.map((request) {
                 final slot = state.slotById(request.slotId);
@@ -737,8 +969,15 @@ class StudentRequestsPage extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(lecturer.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                              Text('${dateLabel(slot.date)}  |  ${slot.startTime}-${slot.endTime}'),
+                              Text(
+                                lecturer.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                '${dateLabel(slot.date)}  |  ${slot.startTime}-${slot.endTime}',
+                              ),
                               Text('Topic: ${request.topic}'),
                               Text('Type: ${modeLabel(request.mode)}'),
                               Text(
@@ -756,7 +995,10 @@ class StudentRequestsPage extends StatelessWidget {
                             if (request.status == BookingStatus.pending ||
                                 request.status == BookingStatus.approved)
                               TextButton(
-                                onPressed: () => state.setRequestStatus(request.id, BookingStatus.cancelled),
+                                onPressed: () => state.setRequestStatus(
+                                  request.id,
+                                  BookingStatus.cancelled,
+                                ),
                                 child: const Text('Cancel'),
                               ),
                           ],
@@ -844,8 +1086,14 @@ class _CreateSlotPageState extends State<CreateSlotPage> {
                     border: OutlineInputBorder(),
                   ),
                   items: const [
-                    DropdownMenuItem(value: ConsultationMode.online, child: Text('Online')),
-                    DropdownMenuItem(value: ConsultationMode.faceToFace, child: Text('Face-to-Face')),
+                    DropdownMenuItem(
+                      value: ConsultationMode.online,
+                      child: Text('Online'),
+                    ),
+                    DropdownMenuItem(
+                      value: ConsultationMode.faceToFace,
+                      child: Text('Face-to-Face'),
+                    ),
                   ],
                   onChanged: (value) => setState(() => mode = value!),
                 ),
@@ -868,7 +1116,14 @@ class _CreateSlotPageState extends State<CreateSlotPage> {
                   ),
                 if (message != null) ...[
                   const SizedBox(height: 12),
-                  Text(message!, style: TextStyle(color: message!.startsWith('Slot') ? Colors.green : Colors.red)),
+                  Text(
+                    message!,
+                    style: TextStyle(
+                      color: message!.startsWith('Slot')
+                          ? Colors.green
+                          : Colors.red,
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 16),
                 FilledButton(
@@ -881,7 +1136,9 @@ class _CreateSlotPageState extends State<CreateSlotPage> {
                       location: locationController.text,
                       meetingLink: linkController.text,
                     );
-                    setState(() => message = result ?? 'Slot created successfully.');
+                    setState(
+                      () => message = result ?? 'Slot created successfully.',
+                    );
                   },
                   child: const Text('Publish slot'),
                 ),
@@ -917,8 +1174,13 @@ class _TimeField extends StatelessWidget {
       width: 160,
       child: DropdownButtonFormField<String>(
         initialValue: values.contains(value) ? value : values.first,
-        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
-        items: values.map((time) => DropdownMenuItem(value: time, child: Text(time))).toList(),
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+        ),
+        items: values
+            .map((time) => DropdownMenuItem(value: time, child: Text(time)))
+            .toList(),
         onChanged: (value) => onChanged(value!),
       ),
     );
@@ -935,12 +1197,18 @@ class LecturerRequestsPage extends StatelessWidget {
         .where((slot) => slot.lecturerId == state.currentUser!.id)
         .map((slot) => slot.id)
         .toSet();
-    final requests = state.requests.where((request) => ownSlotIds.contains(request.slotId)).toList();
+    final requests = state.requests
+        .where((request) => ownSlotIds.contains(request.slotId))
+        .toList();
 
     return PageScaffold(
       title: 'Manage Requests',
       child: requests.isEmpty
-          ? const Card(child: ListTile(title: Text('No booking requests for your slots.')))
+          ? const Card(
+              child: ListTile(
+                title: Text('No booking requests for your slots.'),
+              ),
+            )
           : Column(
               children: requests.map((request) {
                 final student = state.userById(request.studentId);
@@ -955,8 +1223,15 @@ class LecturerRequestsPage extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(student.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                              Text('${dateLabel(slot.date)}  |  ${slot.startTime}-${slot.endTime}'),
+                              Text(
+                                student.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                '${dateLabel(slot.date)}  |  ${slot.startTime}-${slot.endTime}',
+                              ),
                               Text('Topic: ${request.topic}'),
                               Text('Status: ${statusLabel(request.status)}'),
                             ],
@@ -964,12 +1239,18 @@ class LecturerRequestsPage extends StatelessWidget {
                         ),
                         if (request.status == BookingStatus.pending) ...[
                           OutlinedButton(
-                            onPressed: () => state.setRequestStatus(request.id, BookingStatus.rejected),
+                            onPressed: () => state.setRequestStatus(
+                              request.id,
+                              BookingStatus.rejected,
+                            ),
                             child: const Text('Reject'),
                           ),
                           const SizedBox(width: 8),
                           FilledButton(
-                            onPressed: () => state.setRequestStatus(request.id, BookingStatus.approved),
+                            onPressed: () => state.setRequestStatus(
+                              request.id,
+                              BookingStatus.approved,
+                            ),
                             child: const Text('Approve'),
                           ),
                         ],
@@ -993,15 +1274,21 @@ class LecturerUpcomingPage extends StatelessWidget {
         .where((slot) => slot.lecturerId == state.currentUser!.id)
         .map((slot) => slot.id)
         .toSet();
-    final requests = state.requests.where((request) =>
-        ownSlotIds.contains(request.slotId) &&
-        (request.status == BookingStatus.approved ||
-            request.status == BookingStatus.completed)).toList();
+    final requests = state.requests
+        .where(
+          (request) =>
+              ownSlotIds.contains(request.slotId) &&
+              (request.status == BookingStatus.approved ||
+                  request.status == BookingStatus.completed),
+        )
+        .toList();
 
     return PageScaffold(
       title: 'Upcoming Consultations',
       child: requests.isEmpty
-          ? const Card(child: ListTile(title: Text('No approved consultations.')))
+          ? const Card(
+              child: ListTile(title: Text('No approved consultations.')),
+            )
           : Column(
               children: requests.map((request) {
                 final student = state.userById(request.studentId);
@@ -1017,7 +1304,10 @@ class LecturerUpcomingPage extends StatelessWidget {
                     isThreeLine: true,
                     trailing: request.status == BookingStatus.approved
                         ? FilledButton(
-                            onPressed: () => state.setRequestStatus(request.id, BookingStatus.completed),
+                            onPressed: () => state.setRequestStatus(
+                              request.id,
+                              BookingStatus.completed,
+                            ),
                             child: const Text('Mark completed'),
                           )
                         : const Chip(label: Text('Completed')),
@@ -1035,12 +1325,20 @@ class AdminDashboardPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    final students = state.users.where((user) => user.role == UserRole.student).length;
-    final lecturers = state.users.where((user) => user.role == UserRole.lecturer).length;
+    final students = state.users
+        .where((user) => user.role == UserRole.student)
+        .length;
+    final lecturers = state.users
+        .where((user) => user.role == UserRole.lecturer)
+        .length;
     final cards = [
       ('Student Accounts', students.toString(), Icons.school),
       ('Lecturer Accounts', lecturers.toString(), Icons.person),
-      ('Consultation Records', state.requests.length.toString(), Icons.event_note),
+      (
+        'Consultation Records',
+        state.requests.length.toString(),
+        Icons.event_note,
+      ),
       ('Slots', state.slots.length.toString(), Icons.calendar_month),
     ];
 
@@ -1049,23 +1347,31 @@ class AdminDashboardPage extends StatelessWidget {
       child: Wrap(
         spacing: 12,
         runSpacing: 12,
-        children: cards.map((card) => SizedBox(
-          width: 230,
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(card.$3, size: 32, color: const Color(0xFF172A54)),
-                  const SizedBox(height: 10),
-                  Text(card.$2, style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
-                  Text(card.$1),
-                ],
+        children: cards
+            .map(
+              (card) => SizedBox(
+                width: 230,
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(card.$3, size: 32, color: const Color(0xFF172A54)),
+                        const SizedBox(height: 10),
+                        Text(
+                          card.$2,
+                          style: Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        Text(card.$1),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
-        )).toList(),
+            )
+            .toList(),
       ),
     );
   }
@@ -1098,8 +1404,12 @@ class _AdminAccountsPageState extends State<AdminAccountsPage> {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    final managedUsers = state.users.where((user) =>
-        user.role == UserRole.student || user.role == UserRole.lecturer).toList();
+    final managedUsers = state.users
+        .where(
+          (user) =>
+              user.role == UserRole.student || user.role == UserRole.lecturer,
+        )
+        .toList();
 
     return PageScaffold(
       title: 'Manage Accounts',
@@ -1114,53 +1424,102 @@ class _AdminAccountsPageState extends State<AdminAccountsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Add Account', style: Theme.of(context).textTheme.titleMedium),
+                    Text(
+                      'Add Account',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                     const SizedBox(height: 12),
                     Wrap(
                       spacing: 12,
                       runSpacing: 12,
                       children: [
-                        SizedBox(width: 220, child: TextField(
-                          controller: nameController,
-                          decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder()),
-                        )),
-                        SizedBox(width: 220, child: TextField(
-                          controller: emailController,
-                          decoration: const InputDecoration(labelText: 'Email', border: OutlineInputBorder()),
-                        )),
-                        SizedBox(width: 220, child: TextField(
-                          controller: passwordController,
-                          obscureText: true,
-                          decoration: const InputDecoration(labelText: 'Initial password', border: OutlineInputBorder()),
-                        )),
+                        SizedBox(
+                          width: 220,
+                          child: TextField(
+                            controller: nameController,
+                            decoration: const InputDecoration(
+                              labelText: 'Name',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 220,
+                          child: TextField(
+                            controller: emailController,
+                            decoration: const InputDecoration(
+                              labelText: 'Email',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 220,
+                          child: TextField(
+                            controller: passwordController,
+                            obscureText: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Initial password',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<UserRole>(
                       initialValue: role,
-                      decoration: const InputDecoration(labelText: 'Role', border: OutlineInputBorder()),
+                      decoration: const InputDecoration(
+                        labelText: 'Role',
+                        border: OutlineInputBorder(),
+                      ),
                       items: const [
-                        DropdownMenuItem(value: UserRole.student, child: Text('Student')),
-                        DropdownMenuItem(value: UserRole.lecturer, child: Text('Lecturer')),
+                        DropdownMenuItem(
+                          value: UserRole.student,
+                          child: Text('Student'),
+                        ),
+                        DropdownMenuItem(
+                          value: UserRole.lecturer,
+                          child: Text('Lecturer'),
+                        ),
                       ],
                       onChanged: (value) => setState(() => role = value!),
                     ),
                     if (role == UserRole.student) ...[
                       const SizedBox(height: 12),
-                      SizedBox(width: 220, child: TextField(
-                        controller: detailController,
-                        decoration: const InputDecoration(labelText: 'Matric number', border: OutlineInputBorder()),
-                      )),
+                      SizedBox(
+                        width: 220,
+                        child: TextField(
+                          controller: detailController,
+                          decoration: const InputDecoration(
+                            labelText: 'Matric number',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
                     ] else ...[
                       const SizedBox(height: 12),
-                      SizedBox(width: 220, child: TextField(
-                        controller: detailController,
-                        decoration: const InputDecoration(labelText: 'Staff ID', border: OutlineInputBorder()),
-                      )),
+                      SizedBox(
+                        width: 220,
+                        child: TextField(
+                          controller: detailController,
+                          decoration: const InputDecoration(
+                            labelText: 'Staff ID',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
                     ],
                     if (message != null) ...[
                       const SizedBox(height: 10),
-                      Text(message!, style: TextStyle(color: message!.startsWith('Account') ? Colors.green : Colors.red)),
+                      Text(
+                        message!,
+                        style: TextStyle(
+                          color: message!.startsWith('Account')
+                              ? Colors.green
+                              : Colors.red,
+                        ),
+                      ),
                     ],
                     const SizedBox(height: 12),
                     FilledButton(
@@ -1170,10 +1529,17 @@ class _AdminAccountsPageState extends State<AdminAccountsPage> {
                           email: emailController.text,
                           password: passwordController.text,
                           role: role,
-                          matricNo: role == UserRole.student ? detailController.text : null,
-                          staffId: role == UserRole.lecturer ? detailController.text : null,
+                          matricNo: role == UserRole.student
+                              ? detailController.text
+                              : null,
+                          staffId: role == UserRole.lecturer
+                              ? detailController.text
+                              : null,
                         );
-                        setState(() => message = result ?? 'Account created successfully.');
+                        setState(
+                          () => message =
+                              result ?? 'Account created successfully.',
+                        );
                         if (result == null) {
                           nameController.clear();
                           emailController.clear();
@@ -1191,14 +1557,26 @@ class _AdminAccountsPageState extends State<AdminAccountsPage> {
           const SizedBox(height: 16),
           Text('Accounts', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          ...managedUsers.map((user) => Card(
-            child: ListTile(
-              leading: CircleAvatar(child: Icon(user.role == UserRole.student ? Icons.school : Icons.person)),
-              title: Text(user.name),
-              subtitle: Text('${user.email}  |  ${user.role.name.toUpperCase()}'),
-              trailing: Text(user.role == UserRole.student ? user.matricNo ?? '-' : user.staffId ?? '-'),
+          ...managedUsers.map(
+            (user) => Card(
+              child: ListTile(
+                leading: CircleAvatar(
+                  child: Icon(
+                    user.role == UserRole.student ? Icons.school : Icons.person,
+                  ),
+                ),
+                title: Text(user.name),
+                subtitle: Text(
+                  '${user.email}  |  ${user.role.name.toUpperCase()}',
+                ),
+                trailing: Text(
+                  user.role == UserRole.student
+                      ? user.matricNo ?? '-'
+                      : user.staffId ?? '-',
+                ),
+              ),
             ),
-          )),
+          ),
         ],
       ),
     );
@@ -1266,7 +1644,11 @@ class AdminReportsPage extends StatelessWidget {
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Report summary generated from stored consultation records.')),
+              const SnackBar(
+                content: Text(
+                  'Report summary generated from stored consultation records.',
+                ),
+              ),
             ),
             icon: const Icon(Icons.description),
             label: const Text('Generate Report'),
@@ -1293,7 +1675,11 @@ class _ReportCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('$value', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
+              Text(
+                '$value',
+                style: Theme.of(context).textTheme.headlineMedium
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
               Text(label),
             ],
           ),
