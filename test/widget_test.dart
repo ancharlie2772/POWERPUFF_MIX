@@ -1,23 +1,29 @@
+import 'dart:convert';
 import 'dart:ui' show Size;
 
 import 'package:flutter/material.dart' show TextField;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:student_consultation_booking_system/auth_api.dart';
 import 'package:student_consultation_booking_system/main.dart';
 
 void main() {
   testWidgets('Login screen is displayed', (WidgetTester tester) async {
     await tester.pumpWidget(const ConsultationApp());
     expect(find.text('Log in'), findsOneWidget);
-    expect(find.text('Email'), findsOneWidget);
+    expect(find.text('Student matric number'), findsOneWidget);
+    expect(find.text('Register a new account'), findsOneWidget);
+    expect(find.textContaining('Demo accounts'), findsNothing);
   });
 
   testWidgets('Student can open a consultation request dialog', (
     WidgetTester tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
-    await tester.pumpWidget(const ConsultationApp());
+    await tester.pumpWidget(ConsultationApp(authApi: _studentAuthApi()));
 
-    await tester.enterText(find.byType(TextField).at(0), 'student@uum.edu');
+    await tester.enterText(find.byType(TextField).at(0), '290001');
     await tester.enterText(find.byType(TextField).at(1), 'student123');
     await tester.tap(find.text('Log in'));
     await tester.pumpAndSettle();
@@ -34,6 +40,29 @@ void main() {
       findsOneWidget,
     );
     await tester.binding.setSurfaceSize(null);
+  });
+
+  testWidgets('Student can register an account', (WidgetTester tester) async {
+    await tester.pumpWidget(ConsultationApp(authApi: _registrationAuthApi()));
+    await tester.tap(find.text('Register a new account'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).at(2), 'New Student');
+    await tester.enterText(
+      find.byType(TextField).at(3),
+      'new.student@example.edu',
+    );
+    await tester.enterText(find.byType(TextField).at(4), '290099');
+    await tester.enterText(find.byType(TextField).at(5), 'secure-password');
+    await tester.enterText(find.byType(TextField).at(6), 'secure-password');
+    await tester.ensureVisible(find.text('Register').last);
+    await tester.tap(find.text('Register').last);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Registration successful. You can now log in.'),
+      findsOneWidget,
+    );
   });
 
   test('Student cannot double book an active slot', () {
@@ -158,4 +187,45 @@ void main() {
     expect(bytes, isNotEmpty);
     expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
   });
+}
+
+AuthApi _studentAuthApi() {
+  return AuthApi(
+    client: MockClient((request) async {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      expect(body['action'], 'login');
+      expect(body['role'], 'student');
+      expect(body['identifier'], '290001');
+      return http.Response(
+        jsonEncode({
+          'user': {
+            'id': 'student-1',
+            'name': 'Student A',
+            'email': 'student@uum.edu',
+            'matric_no': '290001',
+            'role': 'student',
+          },
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }),
+  );
+}
+
+AuthApi _registrationAuthApi() {
+  return AuthApi(
+    client: MockClient((request) async {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      expect(body['action'], 'register');
+      expect(body['role'], 'student');
+      expect(body['identifier'], '290099');
+      expect(body['email'], 'new.student@example.edu');
+      return http.Response(
+        jsonEncode({'message': 'Registration successful.'}),
+        201,
+        headers: {'content-type': 'application/json'},
+      );
+    }),
+  );
 }

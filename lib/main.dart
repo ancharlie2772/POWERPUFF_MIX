@@ -5,6 +5,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import 'auth_api.dart';
+
 void main() {
   runApp(const ConsultationApp());
 }
@@ -80,14 +82,23 @@ class ConsultationRequest {
 }
 
 class AppState extends ChangeNotifier {
-  AppState() {
+  AppState({AuthApi? authApi}) : authApi = authApi ?? AuthApi() {
     _seedData();
   }
 
+  final AuthApi authApi;
   final List<AppUser> users = [];
   final List<ConsultationSlot> slots = [];
   final List<ConsultationRequest> requests = [];
   AppUser? currentUser;
+
+  void authenticateUser(AppUser user) {
+    if (!users.any((existing) => existing.id == user.id)) {
+      users.add(user);
+    }
+    currentUser = user;
+    notifyListeners();
+  }
 
   void _seedData() {
     users.addAll([
@@ -364,14 +375,23 @@ class AppState extends ChangeNotifier {
 }
 
 class ConsultationApp extends StatefulWidget {
-  const ConsultationApp({super.key});
+  const ConsultationApp({super.key, this.authApi});
+
+  final AuthApi? authApi;
 
   @override
   State<ConsultationApp> createState() => _ConsultationAppState();
 }
 
 class _ConsultationAppState extends State<ConsultationApp> {
-  final AppState state = AppState();
+  late final AppState state = AppState(authApi: widget.authApi);
+
+  @override
+  void dispose() {
+    state.authApi.close();
+    state.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -417,13 +437,15 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final emailController = TextEditingController();
+  final identifierController = TextEditingController();
   final passwordController = TextEditingController();
+  UserRole role = UserRole.student;
+  bool working = false;
   String? error;
 
   @override
   void dispose() {
-    emailController.dispose();
+    identifierController.dispose();
     passwordController.dispose();
     super.dispose();
   }
@@ -466,14 +488,66 @@ class _LoginPageState extends State<LoginPage> {
                           ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 28),
-                    TextField(
-                      controller: emailController,
+                    DropdownButtonFormField<UserRole>(
+                      initialValue: role,
                       decoration: const InputDecoration(
-                        labelText: 'Email',
+                        labelText: 'Account type',
                         border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.email_outlined),
                       ),
-                      keyboardType: TextInputType.emailAddress,
+                      items: const [
+                        DropdownMenuItem(
+                          value: UserRole.student,
+                          child: Text('Student'),
+                        ),
+                        DropdownMenuItem(
+                          value: UserRole.lecturer,
+                          child: Text('Lecturer'),
+                        ),
+                        DropdownMenuItem(
+                          value: UserRole.admin,
+                          child: Text('Admin'),
+                        ),
+                      ],
+                      onChanged: working
+                          ? null
+                          : (value) {
+                              if (value != null) {
+                                setState(() {
+                                  role = value;
+                                  identifierController.clear();
+                                  error = null;
+                                });
+                              }
+                            },
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: identifierController,
+                      decoration: InputDecoration(
+                        labelText: role == UserRole.student
+                            ? 'Student matric number'
+                            : role == UserRole.lecturer
+                            ? 'Lecturer staff ID'
+                            : 'Admin email',
+                        border: const OutlineInputBorder(),
+                        prefixIcon: Icon(
+                          role == UserRole.admin
+                              ? Icons.email_outlined
+                              : Icons.badge_outlined,
+                        ),
+                      ),
+                      keyboardType: role == UserRole.admin
+                          ? TextInputType.emailAddress
+                          : TextInputType.text,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      role == UserRole.student
+                          ? 'Use your student matric number.'
+                          : role == UserRole.lecturer
+                          ? 'Use your lecturer staff ID.'
+                          : 'Use your admin email address.',
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 16),
                     TextField(
@@ -492,19 +566,33 @@ class _LoginPageState extends State<LoginPage> {
                     ],
                     const SizedBox(height: 20),
                     FilledButton(
-                      onPressed: () => _login(state),
+                      onPressed: working ? null : () => _login(state),
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF172A54),
                         minimumSize: const Size.fromHeight(48),
                       ),
-                      child: const Text('Log in'),
+                      child: working
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Log in'),
                     ),
-                    const SizedBox(height: 18),
-                    Text(
-                      'Demo accounts:\nStudent: student@uum.edu / student123\nLecturer: lecturer@uum.edu / lecturer123\nAdmin: admin@uum.edu / admin123',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+                    const SizedBox(height: 8),
+                    if (role != UserRole.admin)
+                      TextButton(
+                        onPressed: working
+                            ? null
+                            : () => _openRegistration(state),
+                        child: const Text('Register a new account'),
+                      ),
+                    if (role == UserRole.admin)
+                      Text(
+                        'Admin access',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                   ],
                 ),
               ),
@@ -515,9 +603,239 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  void _login(AppState state) {
-    final user = state.login(emailController.text, passwordController.text);
-    setState(() => error = user == null ? 'Invalid email or password.' : null);
+  Future<void> _login(AppState state) async {
+    if (identifierController.text.trim().isEmpty ||
+        passwordController.text.isEmpty) {
+      setState(() => error = 'Enter your account ID and password.');
+      return;
+    }
+
+    setState(() {
+      working = true;
+      error = null;
+    });
+    try {
+      final result = await state.authApi.login(
+        role: role.name,
+        identifier: identifierController.text.trim(),
+        password: passwordController.text,
+      );
+      state.authenticateUser(
+        AppUser(
+          id: result['id'] as String,
+          name: result['name'] as String,
+          email: result['email'] as String,
+          password: '',
+          role: role,
+          matricNo: result['matric_no'] as String?,
+          staffId: result['staff_id'] as String?,
+          department: result['department'] as String?,
+          office: result['office'] as String?,
+        ),
+      );
+    } on AuthApiException catch (exception) {
+      if (mounted) setState(() => error = exception.message);
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  Future<void> _openRegistration(AppState state) async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => RegistrationDialog(authApi: state.authApi),
+    );
+  }
+}
+
+class RegistrationDialog extends StatefulWidget {
+  const RegistrationDialog({super.key, required this.authApi});
+
+  final AuthApi authApi;
+
+  @override
+  State<RegistrationDialog> createState() => _RegistrationDialogState();
+}
+
+class _RegistrationDialogState extends State<RegistrationDialog> {
+  final nameController = TextEditingController();
+  final emailController = TextEditingController();
+  final identifierController = TextEditingController();
+  final passwordController = TextEditingController();
+  final confirmPasswordController = TextEditingController();
+  final departmentController = TextEditingController();
+  final officeController = TextEditingController();
+  UserRole role = UserRole.student;
+  bool working = false;
+  String? error;
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    emailController.dispose();
+    identifierController.dispose();
+    passwordController.dispose();
+    confirmPasswordController.dispose();
+    departmentController.dispose();
+    officeController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final identifierLabel = role == UserRole.student
+        ? 'Student matric number'
+        : 'Lecturer staff ID';
+    return AlertDialog(
+      title: const Text('Register account'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<UserRole>(
+                initialValue: role,
+                decoration: const InputDecoration(
+                  labelText: 'Account type',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: UserRole.student,
+                    child: Text('Student'),
+                  ),
+                  DropdownMenuItem(
+                    value: UserRole.lecturer,
+                    child: Text('Lecturer'),
+                  ),
+                ],
+                onChanged: working
+                    ? null
+                    : (value) {
+                        if (value != null) {
+                          setState(() {
+                            role = value;
+                            error = null;
+                          });
+                        }
+                      },
+              ),
+              const SizedBox(height: 12),
+              _registrationField(nameController, 'Full name'),
+              const SizedBox(height: 12),
+              _registrationField(
+                emailController,
+                'Email',
+                keyboardType: TextInputType.emailAddress,
+              ),
+              const SizedBox(height: 12),
+              _registrationField(identifierController, identifierLabel),
+              const SizedBox(height: 12),
+              _registrationField(
+                passwordController,
+                'Password (at least 8 characters)',
+                obscureText: true,
+              ),
+              const SizedBox(height: 12),
+              _registrationField(
+                confirmPasswordController,
+                'Confirm password',
+                obscureText: true,
+              ),
+              const SizedBox(height: 12),
+              _registrationField(departmentController, 'Department (optional)'),
+              if (role == UserRole.lecturer) ...[
+                const SizedBox(height: 12),
+                _registrationField(officeController, 'Office (optional)'),
+              ],
+              if (error != null) ...[
+                const SizedBox(height: 12),
+                Text(error!, style: const TextStyle(color: Colors.red)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: working ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: working ? null : _register,
+          child: working
+              ? const SizedBox(
+                  height: 18,
+                  width: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Register'),
+        ),
+      ],
+    );
+  }
+
+  Widget _registrationField(
+    TextEditingController controller,
+    String label, {
+    TextInputType? keyboardType,
+    bool obscureText = false,
+  }) {
+    return TextField(
+      controller: controller,
+      keyboardType: keyboardType,
+      obscureText: obscureText,
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+      ),
+    );
+  }
+
+  Future<void> _register() async {
+    if (nameController.text.trim().isEmpty ||
+        emailController.text.trim().isEmpty ||
+        identifierController.text.trim().isEmpty ||
+        passwordController.text.isEmpty) {
+      setState(() => error = 'Complete all required fields.');
+      return;
+    }
+    if (passwordController.text.length < 8) {
+      setState(() => error = 'Password must be at least 8 characters.');
+      return;
+    }
+    if (passwordController.text != confirmPasswordController.text) {
+      setState(() => error = 'Passwords do not match.');
+      return;
+    }
+
+    setState(() {
+      working = true;
+      error = null;
+    });
+    try {
+      await widget.authApi.register(
+        role: role.name,
+        name: nameController.text.trim(),
+        email: emailController.text.trim(),
+        identifier: identifierController.text.trim(),
+        password: passwordController.text,
+        department: departmentController.text.trim(),
+        office: role == UserRole.lecturer ? officeController.text.trim() : null,
+      );
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Registration successful. You can now log in.'),
+        ),
+      );
+    } on AuthApiException catch (exception) {
+      if (mounted) setState(() => error = exception.message);
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
   }
 }
 
