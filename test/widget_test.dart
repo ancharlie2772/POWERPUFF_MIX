@@ -44,6 +44,7 @@ void main() {
 
   testWidgets('Student can register an account', (WidgetTester tester) async {
     await tester.pumpWidget(ConsultationApp(authApi: _registrationAuthApi()));
+    await tester.ensureVisible(find.text('Register a new account'));
     await tester.tap(find.text('Register a new account'));
     await tester.pumpAndSettle();
 
@@ -130,6 +131,31 @@ void main() {
     );
   });
 
+  test('Students cannot request a consultation slot in the past', () {
+    final state = AppState();
+    state.slots.add(
+      ConsultationSlot(
+        id: 'past-slot',
+        lecturerId: 'lecturer-1',
+        date: DateTime.now().subtract(const Duration(days: 1)),
+        startTime: '09:00',
+        endTime: '09:30',
+        mode: ConsultationMode.online,
+        meetingLink: 'https://example.com/meeting',
+      ),
+    );
+    state.login('student@uum.edu', 'student123');
+
+    expect(
+      state.requestBooking(
+        slotId: 'past-slot',
+        topic: 'Old slot',
+        mode: ConsultationMode.online,
+      ),
+      'This consultation slot has already passed.',
+    );
+  });
+
   test('Slot form validates schedule and consultation details', () {
     final state = AppState();
     state.login('lecturer@uum.edu', 'lecturer123');
@@ -179,6 +205,77 @@ void main() {
       state.setRequestStatus('request-1', BookingStatus.approved),
       isFalse,
     );
+  });
+
+  test('Lecturers can publish consultation messages and cancel meetings', () {
+    final state = AppState();
+    state.login('lecturer@uum.edu', 'lecturer123');
+
+    expect(
+      state.updateLecturerMessage(
+        'request-1',
+        'Postponed to 10:00 AM; please use the same meeting link.',
+      ),
+      isTrue,
+    );
+    expect(
+      state.requests.first.lecturerMessage,
+      'Postponed to 10:00 AM; please use the same meeting link.',
+    );
+    expect(
+      state.setRequestStatus('request-1', BookingStatus.cancelled),
+      isTrue,
+    );
+
+    state.login('student2@uum.edu', 'student123');
+    expect(state.updateLecturerMessage('request-1', 'Not authorized'), isFalse);
+  });
+
+  test('Approved meetings trigger 24-hour and 30-minute reminders once', () {
+    final state = AppState();
+    state.login('lecturer@uum.edu', 'lecturer123');
+    expect(state.setRequestStatus('request-1', BookingStatus.approved), isTrue);
+    state.login('student@uum.edu', 'student123');
+    final start = consultationStart(state.slotById('slot-1'));
+
+    expect(
+      state
+          .checkUpcomingReminders(
+            start
+                .subtract(const Duration(hours: 24))
+                .add(const Duration(minutes: 1)),
+          )
+          .single
+          .due,
+      const Duration(hours: 24),
+    );
+    expect(
+      state.checkUpcomingReminders(
+        start.subtract(const Duration(hours: 23, minutes: 58)),
+      ),
+      isEmpty,
+    );
+    expect(
+      state
+          .checkUpcomingReminders(start.subtract(const Duration(minutes: 29)))
+          .single
+          .due,
+      const Duration(minutes: 30),
+    );
+  });
+
+  test('Calendar event contains both configured reminder alarms', () {
+    final state = AppState();
+    final event = buildConsultationCalendarEvent(
+      request: state.requests.first,
+      slot: state.slotById('slot-1'),
+      student: state.userById('student-1'),
+      lecturer: state.userById('lecturer-1'),
+    );
+
+    expect(event, contains('TRIGGER:-P1D'));
+    expect(event, contains('TRIGGER:-PT30M'));
+    expect(event, contains('https://example.com/meeting-a'));
   });
 
   test('Admin report generates a PDF containing consultation data', () async {

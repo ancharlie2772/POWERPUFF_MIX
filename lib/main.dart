@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
@@ -6,6 +7,11 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import 'auth_api.dart';
+import 'calendar_download.dart';
+
+const _brandRed = Color(0xFFC1121F);
+const _deepRed = Color(0xFF78000B);
+const _softRed = Color(0xFFFFE7E8);
 
 void main() {
   runApp(const ConsultationApp());
@@ -71,6 +77,7 @@ class ConsultationRequest {
     required this.topic,
     required this.mode,
     required this.status,
+    this.lecturerMessage = '',
   });
 
   final String id;
@@ -79,6 +86,7 @@ class ConsultationRequest {
   final String topic;
   final ConsultationMode mode;
   BookingStatus status;
+  String lecturerMessage;
 }
 
 class AppState extends ChangeNotifier {
@@ -90,6 +98,8 @@ class AppState extends ChangeNotifier {
   final List<AppUser> users = [];
   final List<ConsultationSlot> slots = [];
   final List<ConsultationRequest> requests = [];
+  final List<String> _notifications = [];
+  final Set<String> _shownReminderIds = {};
   AppUser? currentUser;
 
   void authenticateUser(AppUser user) {
@@ -101,6 +111,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _seedData() {
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
     users.addAll([
       AppUser(
         id: 'student-1',
@@ -150,7 +161,7 @@ class AppState extends ChangeNotifier {
       ConsultationSlot(
         id: 'slot-1',
         lecturerId: 'lecturer-1',
-        date: DateTime(2026, 12, 22),
+        date: tomorrow,
         startTime: '09:00',
         endTime: '09:30',
         mode: ConsultationMode.online,
@@ -159,7 +170,7 @@ class AppState extends ChangeNotifier {
       ConsultationSlot(
         id: 'slot-2',
         lecturerId: 'lecturer-1',
-        date: DateTime(2026, 12, 23),
+        date: tomorrow.add(const Duration(days: 1)),
         startTime: '14:00',
         endTime: '14:30',
         mode: ConsultationMode.faceToFace,
@@ -168,7 +179,7 @@ class AppState extends ChangeNotifier {
       ConsultationSlot(
         id: 'slot-3',
         lecturerId: 'lecturer-2',
-        date: DateTime(2026, 12, 24),
+        date: tomorrow.add(const Duration(days: 2)),
         startTime: '11:00',
         endTime: '11:30',
         mode: ConsultationMode.faceToFace,
@@ -276,6 +287,9 @@ class AppState extends ChangeNotifier {
     if (slotIsActive(slotId))
       return 'This consultation slot is no longer available.';
     final slot = slots.firstWhere((item) => item.id == slotId);
+    if (!consultationStart(slot).isAfter(DateTime.now())) {
+      return 'This consultation slot has already passed.';
+    }
     if (slot.mode != mode)
       return 'Please select the consultation type offered for this slot.';
     requests.add(
@@ -318,8 +332,13 @@ class AppState extends ChangeNotifier {
     final slot = slotMatches.first;
 
     if (status == BookingStatus.cancelled) {
-      if (currentUser?.role != UserRole.student ||
-          request.studentId != currentUser!.id) {
+      final isStudentOwner =
+          currentUser?.role == UserRole.student &&
+          request.studentId == currentUser!.id;
+      final isLecturerOwner =
+          currentUser?.role == UserRole.lecturer &&
+          slot.lecturerId == currentUser!.id;
+      if (!isStudentOwner && !isLecturerOwner) {
         return false;
       }
     } else {
@@ -331,8 +350,65 @@ class AppState extends ChangeNotifier {
 
     if (!canTransition(requestId, status)) return false;
     request.status = status;
+    _notifications.add(
+      'Consultation status updated to ${statusLabel(status)}.',
+    );
     notifyListeners();
     return true;
+  }
+
+  bool updateLecturerMessage(String requestId, String message) {
+    final matches = requests.where((item) => item.id == requestId);
+    if (matches.isEmpty || currentUser?.role != UserRole.lecturer) {
+      return false;
+    }
+    final request = matches.first;
+    final slotMatches = slots.where((item) => item.id == request.slotId);
+    if (slotMatches.isEmpty ||
+        slotMatches.first.lecturerId != currentUser!.id) {
+      return false;
+    }
+    request.lecturerMessage = message.trim();
+    _notifications.add(
+      request.lecturerMessage.isEmpty
+          ? 'Lecturer message cleared.'
+          : 'Lecturer message updated for ${userById(request.studentId).name}.',
+    );
+    notifyListeners();
+    return true;
+  }
+
+  List<String> takeNotifications() {
+    final notifications = List<String>.of(_notifications);
+    _notifications.clear();
+    return notifications;
+  }
+
+  List<UpcomingReminder> checkUpcomingReminders(DateTime now) {
+    final user = currentUser;
+    if (user == null) return const [];
+    final reminders = <UpcomingReminder>[];
+    for (final request in requests) {
+      if (request.status != BookingStatus.approved) continue;
+      final matchingSlots = slots.where((slot) => slot.id == request.slotId);
+      if (matchingSlots.isEmpty) continue;
+      final slot = matchingSlots.first;
+      if (request.studentId != user.id && slot.lecturerId != user.id) continue;
+      final start = consultationStart(slot);
+      if (!start.isAfter(now)) continue;
+      final remaining = start.difference(now);
+      final due = remaining <= const Duration(minutes: 30)
+          ? const Duration(minutes: 30)
+          : remaining <= const Duration(hours: 24)
+          ? const Duration(hours: 24)
+          : null;
+      if (due == null) continue;
+      final reminderId = '${user.id}:${request.id}:${due.inMinutes}';
+      if (_shownReminderIds.add(reminderId)) {
+        reminders.add(UpcomingReminder(request: request, slot: slot, due: due));
+      }
+    }
+    return reminders;
   }
 
   String? addAccount({
@@ -374,6 +450,99 @@ class AppState extends ChangeNotifier {
       slots.firstWhere((slot) => slot.id == id);
 }
 
+class UpcomingReminder {
+  const UpcomingReminder({
+    required this.request,
+    required this.slot,
+    required this.due,
+  });
+
+  final ConsultationRequest request;
+  final ConsultationSlot slot;
+  final Duration due;
+}
+
+DateTime consultationStart(ConsultationSlot slot) {
+  final time = slot.startTime.split(':');
+  return DateTime(
+    slot.date.year,
+    slot.date.month,
+    slot.date.day,
+    int.parse(time[0]),
+    int.parse(time[1]),
+  );
+}
+
+String _icsEscape(String value) => value
+    .replaceAll(r'\', r'\\')
+    .replaceAll(',', r'\,')
+    .replaceAll(';', r'\;')
+    .replaceAll('\r\n', r'\n')
+    .replaceAll('\n', r'\n');
+
+String _icsDate(DateTime value) =>
+    '${value.toUtc().year.toString().padLeft(4, '0')}'
+    '${value.toUtc().month.toString().padLeft(2, '0')}'
+    '${value.toUtc().day.toString().padLeft(2, '0')}T'
+    '${value.toUtc().hour.toString().padLeft(2, '0')}'
+    '${value.toUtc().minute.toString().padLeft(2, '0')}'
+    '${value.toUtc().second.toString().padLeft(2, '0')}Z';
+
+String buildConsultationCalendarEvent({
+  required ConsultationRequest request,
+  required ConsultationSlot slot,
+  required AppUser student,
+  required AppUser lecturer,
+}) {
+  final start = consultationStart(slot);
+  final end = DateTime(
+    slot.date.year,
+    slot.date.month,
+    slot.date.day,
+    int.parse(slot.endTime.split(':')[0]),
+    int.parse(slot.endTime.split(':')[1]),
+  );
+  final location = slot.mode == ConsultationMode.faceToFace
+      ? slot.location ?? ''
+      : slot.meetingLink ?? '';
+  final description = [
+    'Student: ${student.name}',
+    'Lecturer: ${lecturer.name}',
+    'Topic: ${request.topic}',
+    if (request.lecturerMessage.isNotEmpty)
+      'Lecturer update: ${request.lecturerMessage}',
+    if (slot.mode == ConsultationMode.online && slot.meetingLink != null)
+      'Meeting link: ${slot.meetingLink}',
+  ].join(r'\n');
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Student Consultation Booking System//EN',
+    'CALSCALE:GREGORIAN',
+    'BEGIN:VEVENT',
+    'UID:${_icsEscape(request.id)}@consultations.local',
+    'DTSTAMP:${_icsDate(DateTime.now())}',
+    'DTSTART:${_icsDate(start)}',
+    'DTEND:${_icsDate(end)}',
+    'SUMMARY:${_icsEscape('Consultation with ${lecturer.name}')}',
+    'DESCRIPTION:${_icsEscape(description)}',
+    if (location.isNotEmpty) 'LOCATION:${_icsEscape(location)}',
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:Consultation reminder',
+    'TRIGGER:-P1D',
+    'END:VALARM',
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:Consultation reminder',
+    'TRIGGER:-PT30M',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
+}
+
 class ConsultationApp extends StatefulWidget {
   const ConsultationApp({super.key, this.authApi});
 
@@ -404,10 +573,59 @@ class _ConsultationAppState extends State<ConsultationApp> {
           theme: ThemeData(
             useMaterial3: true,
             colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF172A54),
+              seedColor: _brandRed,
               brightness: Brightness.light,
             ),
-            scaffoldBackgroundColor: const Color(0xFFF5F7FB),
+            scaffoldBackgroundColor: const Color(0xFFFFF8F7),
+            appBarTheme: const AppBarTheme(
+              backgroundColor: Colors.white,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              foregroundColor: Color(0xFF292124),
+            ),
+            cardTheme: CardThemeData(
+              color: Colors.white,
+              elevation: 1,
+              surfaceTintColor: Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: const BorderSide(color: Color(0xFFF0E6E6)),
+              ),
+            ),
+            inputDecorationTheme: InputDecorationTheme(
+              filled: true,
+              fillColor: Colors.white,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: Color(0xFFE7DADA)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: _brandRed, width: 2),
+              ),
+            ),
+            filledButtonTheme: FilledButtonThemeData(
+              style: FilledButton.styleFrom(
+                backgroundColor: _brandRed,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(48, 48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(13),
+                ),
+              ),
+            ),
+            outlinedButtonTheme: OutlinedButtonThemeData(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _brandRed,
+                side: const BorderSide(color: _brandRed),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(13),
+                ),
+              ),
+            ),
           ),
           home: AppScope(
             state: state,
@@ -457,7 +675,8 @@ class _LoginPageState extends State<LoginPage> {
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
-            colors: [Color(0xFFEEF3FA), Color(0xFFFFFFFF)],
+            colors: [_deepRed, _brandRed, Color(0xFFFFF1F1)],
+            stops: [0, 0.38, 1],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -468,26 +687,82 @@ class _LoginPageState extends State<LoginPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 430),
             child: Card(
-              elevation: 4,
+              elevation: 14,
+              shadowColor: _deepRed.withValues(alpha: 0.28),
+              clipBehavior: Clip.antiAlias,
               child: Padding(
-                padding: const EdgeInsets.all(32),
+                padding: const EdgeInsets.all(24),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
-                      Icons.school_rounded,
-                      size: 52,
-                      color: Color(0xFF172A54),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 22,
+                      ),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [_brandRed, _deepRed],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 58,
+                            height: 58,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.16),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.4),
+                              ),
+                            ),
+                            child: const Icon(
+                              Icons.school_rounded,
+                              size: 30,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Student Consultation\nBooking System',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.titleLarge
+                                ?.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.15,
+                                ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Plan your next conversation with confidence.',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: Colors.white.withValues(alpha: 0.9),
+                                ),
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 24),
                     Text(
-                      'Student Consultation\nBooking System',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineSmall
+                      'Welcome back',
+                      style: Theme.of(context).textTheme.titleLarge
                           ?.copyWith(fontWeight: FontWeight.w800),
                     ),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Sign in to manage your consultations.',
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: const Color(0xFF716568)),
+                    ),
+                    const SizedBox(height: 20),
                     DropdownButtonFormField<UserRole>(
                       initialValue: role,
                       decoration: const InputDecoration(
@@ -567,10 +842,6 @@ class _LoginPageState extends State<LoginPage> {
                     const SizedBox(height: 20),
                     FilledButton(
                       onPressed: working ? null : () => _login(state),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF172A54),
-                        minimumSize: const Size.fromHeight(48),
-                      ),
                       child: working
                           ? const SizedBox(
                               height: 20,
@@ -850,6 +1121,83 @@ class RoleShell extends StatefulWidget {
 
 class _RoleShellState extends State<RoleShell> {
   int selectedIndex = 0;
+  AppState? _listenedState;
+  Timer? _reminderTimer;
+  bool _showingReminder = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final state = AppScope.of(context);
+    if (_listenedState == state) return;
+    _listenedState?.removeListener(_onStateChanged);
+    _listenedState = state..addListener(_onStateChanged);
+    _reminderTimer?.cancel();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _checkUpcomingReminders(state);
+    });
+    _reminderTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => _checkUpcomingReminders(state),
+    );
+  }
+
+  @override
+  void dispose() {
+    _reminderTimer?.cancel();
+    _listenedState?.removeListener(_onStateChanged);
+    super.dispose();
+  }
+
+  void _onStateChanged() {
+    final state = _listenedState;
+    if (state == null) return;
+    final messages = state.takeNotifications();
+    if (messages.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      for (final message in messages) {
+        messenger?.showSnackBar(SnackBar(content: Text(message)));
+      }
+    });
+  }
+
+  Future<void> _checkUpcomingReminders(AppState state) async {
+    if (!mounted || _showingReminder) return;
+    final reminders = state.checkUpcomingReminders(DateTime.now());
+    if (reminders.isEmpty) return;
+    _showingReminder = true;
+    for (final reminder in reminders) {
+      if (!mounted) break;
+      final lecturer = state.userById(reminder.slot.lecturerId);
+      final student = state.userById(reminder.request.studentId);
+      final isStudent = state.currentUser?.role == UserRole.student;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          icon: const Icon(Icons.notifications_active_outlined),
+          title: Text(
+            reminder.due == const Duration(hours: 24)
+                ? 'Consultation tomorrow'
+                : 'Consultation starting soon',
+          ),
+          content: Text(
+            '${isStudent ? lecturer.name : student.name}\n'
+            '${dateLabel(reminder.slot.date)} at ${reminder.slot.startTime}\n'
+            'Topic: ${reminder.request.topic}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Dismiss'),
+            ),
+          ],
+        ),
+      );
+    }
+    _showingReminder = false;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -860,15 +1208,46 @@ class _RoleShellState extends State<RoleShell> {
     final wide = MediaQuery.sizeOf(context).width >= 820;
     final content = Scaffold(
       appBar: AppBar(
-        title: const Text('Student Consultation Booking System'),
+        title: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [_brandRed, _deepRed],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: const Icon(
+                Icons.school_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 11),
+            Text(
+              wide ? 'Consultation Portal' : 'Consultation',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: TextButton.icon(
-              onPressed: state.logout,
-              icon: const Icon(Icons.logout),
-              label: Text(widget.user.name),
-            ),
+            padding: const EdgeInsets.only(right: 16),
+            child: wide
+                ? OutlinedButton.icon(
+                    onPressed: state.logout,
+                    icon: const Icon(Icons.logout_rounded, size: 18),
+                    label: Text(widget.user.name),
+                  )
+                : IconButton(
+                    onPressed: state.logout,
+                    tooltip: 'Sign out (${widget.user.name})',
+                    icon: const Icon(Icons.logout_rounded),
+                  ),
           ),
         ],
       ),
@@ -894,6 +1273,8 @@ class _RoleShellState extends State<RoleShell> {
             NavigationRail(
               selectedIndex: selectedIndex,
               labelType: NavigationRailLabelType.all,
+              backgroundColor: Colors.white,
+              indicatorColor: _softRed,
               onDestinationSelected: (index) =>
                   setState(() => selectedIndex = index),
               destinations: destinations
@@ -1032,10 +1413,73 @@ class PageScaffold extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              title,
-              style: Theme.of(context).textTheme.headlineSmall
-                  ?.copyWith(fontWeight: FontWeight.w800),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(24, 22, 24, 22),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [_brandRed, _deepRed],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                ),
+                child: Stack(
+                  children: [
+                    Positioned(
+                      right: -12,
+                      top: -25,
+                      child: Icon(
+                        Icons.calendar_month_rounded,
+                        size: 132,
+                        color: Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(30),
+                          ),
+                          child: const Text(
+                            'CONSULTATION PORTAL',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.1,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          title,
+                          style: Theme.of(context).textTheme.headlineSmall
+                              ?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                              ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Plan your sessions and stay in the loop.',
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                color: Colors.white.withValues(alpha: 0.88),
+                              ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
             const SizedBox(height: 16),
             child,
@@ -1118,7 +1562,7 @@ class _AvailableSlotsPageState extends State<AvailableSlotsPage> {
                 onPressed: () async {
                   final date = await showDatePicker(
                     context: context,
-                    initialDate: dateFilter ?? DateTime(2026, 12, 22),
+                    initialDate: dateFilter ?? DateTime.now(),
                     firstDate: DateTime(2025),
                     lastDate: DateTime(2030),
                   );
@@ -1308,6 +1752,33 @@ class StudentRequestsPage extends StatelessWidget {
                                     ? 'Meeting link: ${slot.meetingLink ?? '-'}'
                                     : 'Location: ${slot.location ?? '-'}',
                               ),
+                              if (request.lecturerMessage.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: _softRed,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Icon(
+                                        Icons.info_outline,
+                                        size: 18,
+                                        color: _brandRed,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Lecturer update: ${request.lecturerMessage}',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -1315,6 +1786,18 @@ class StudentRequestsPage extends StatelessWidget {
                         Column(
                           children: [
                             Chip(label: Text(statusLabel(request.status))),
+                            if (request.status == BookingStatus.approved)
+                              OutlinedButton.icon(
+                                onPressed: () => _downloadCalendarEvent(
+                                  context,
+                                  request,
+                                  slot,
+                                  state.currentUser!,
+                                  lecturer,
+                                ),
+                                icon: const Icon(Icons.event_available),
+                                label: const Text('Calendar'),
+                              ),
                             if (request.status == BookingStatus.pending ||
                                 request.status == BookingStatus.approved)
                               TextButton(
@@ -1344,7 +1827,7 @@ class CreateSlotPage extends StatefulWidget {
 }
 
 class _CreateSlotPageState extends State<CreateSlotPage> {
-  DateTime date = DateTime(2026, 12, 22);
+  DateTime date = DateTime.now().add(const Duration(days: 1));
   String startTime = '09:00';
   String endTime = '09:30';
   ConsultationMode mode = ConsultationMode.online;
@@ -1557,9 +2040,35 @@ class LecturerRequestsPage extends StatelessWidget {
                               ),
                               Text('Topic: ${request.topic}'),
                               Text('Status: ${statusLabel(request.status)}'),
+                              if (request.lecturerMessage.isNotEmpty)
+                                Text(
+                                  'Message: ${request.lecturerMessage}',
+                                  style: const TextStyle(color: _brandRed),
+                                ),
                             ],
                           ),
                         ),
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              _editLecturerMessage(context, state, request),
+                          icon: const Icon(Icons.edit_note),
+                          label: Text(
+                            request.lecturerMessage.isEmpty
+                                ? 'Message'
+                                : 'Edit message',
+                          ),
+                        ),
+                        if (request.status == BookingStatus.pending ||
+                            request.status == BookingStatus.approved) ...[
+                          const SizedBox(width: 8),
+                          TextButton(
+                            onPressed: () => state.setRequestStatus(
+                              request.id,
+                              BookingStatus.cancelled,
+                            ),
+                            child: const Text('Cancel consultation'),
+                          ),
+                        ],
                         if (request.status == BookingStatus.pending) ...[
                           OutlinedButton(
                             onPressed: () => state.setRequestStatus(
@@ -1584,6 +2093,54 @@ class LecturerRequestsPage extends StatelessWidget {
               }).toList(),
             ),
     );
+  }
+}
+
+Future<void> _editLecturerMessage(
+  BuildContext context,
+  AppState state,
+  ConsultationRequest request,
+) async {
+  final controller = TextEditingController(text: request.lecturerMessage);
+  try {
+    final message = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Lecturer message'),
+        content: SizedBox(
+          width: 440,
+          child: TextField(
+            controller: controller,
+            autofocus: true,
+            maxLines: 4,
+            maxLength: 500,
+            decoration: const InputDecoration(
+              hintText:
+                  'For example: postponed to 2:00 PM; please use Room B-12.',
+              labelText: 'Update for the student',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: const Text('Save message'),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted) return;
+    if (message != null && !state.updateLecturerMessage(request.id, message)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not update the lecturer message.')),
+      );
+    }
+  } finally {
+    controller.dispose();
   }
 }
 
@@ -1618,26 +2175,93 @@ class LecturerUpcomingPage extends StatelessWidget {
                 final slot = state.slotById(request.slotId);
                 return Card(
                   margin: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
-                    title: Text(student.name),
-                    subtitle: Text(
-                      '${dateLabel(slot.date)}  |  ${slot.startTime}-${slot.endTime}\n'
-                      '${modeLabel(request.mode)}  |  ${request.mode == ConsultationMode.online ? slot.meetingLink : slot.location}',
-                    ),
-                    isThreeLine: true,
-                    trailing: request.status == BookingStatus.approved
-                        ? FilledButton(
-                            onPressed: () => state.setRequestStatus(
-                              request.id,
-                              BookingStatus.completed,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                student.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                '${dateLabel(slot.date)}  |  ${slot.startTime}-${slot.endTime}',
+                              ),
+                              Text(
+                                '${modeLabel(request.mode)}  |  ${request.mode == ConsultationMode.online ? slot.meetingLink : slot.location}',
+                              ),
+                              if (request.lecturerMessage.isNotEmpty)
+                                Text(
+                                  'Message: ${request.lecturerMessage}',
+                                  style: const TextStyle(color: _brandRed),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (request.status == BookingStatus.approved)
+                          OutlinedButton.icon(
+                            onPressed: () => _downloadCalendarEvent(
+                              context,
+                              request,
+                              slot,
+                              student,
+                              state.currentUser!,
                             ),
-                            child: const Text('Mark completed'),
-                          )
-                        : const Chip(label: Text('Completed')),
+                            icon: const Icon(Icons.event_available),
+                            label: const Text('Calendar'),
+                          ),
+                        const SizedBox(width: 8),
+                        request.status == BookingStatus.approved
+                            ? FilledButton(
+                                onPressed: () => state.setRequestStatus(
+                                  request.id,
+                                  BookingStatus.completed,
+                                ),
+                                child: const Text('Mark completed'),
+                              )
+                            : const Chip(label: Text('Completed')),
+                      ],
+                    ),
                   ),
                 );
               }).toList(),
             ),
+    );
+  }
+}
+
+void _downloadCalendarEvent(
+  BuildContext context,
+  ConsultationRequest request,
+  ConsultationSlot slot,
+  AppUser student,
+  AppUser lecturer,
+) {
+  try {
+    downloadCalendarFile(
+      fileName: 'consultation_${request.id}.ics',
+      contents: buildConsultationCalendarEvent(
+        request: request,
+        slot: slot,
+        student: student,
+        lecturer: lecturer,
+      ),
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Calendar event downloaded with 24-hour and 30-minute reminders.',
+        ),
+      ),
+    );
+  } on UnsupportedError catch (error) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error.message ?? 'Calendar export unavailable.')),
     );
   }
 }
@@ -1680,7 +2304,7 @@ class AdminDashboardPage extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(card.$3, size: 32, color: const Color(0xFF172A54)),
+                        Icon(card.$3, size: 32, color: _brandRed),
                         const SizedBox(height: 10),
                         Text(
                           card.$2,
@@ -1926,9 +2550,10 @@ class AdminRecordsPage extends StatelessWidget {
                     title: Text('${student.name} with ${lecturer.name}'),
                     subtitle: Text(
                       '${dateLabel(slot.date)}  |  ${slot.startTime}-${slot.endTime}\n'
-                      '${request.topic}  |  ${modeLabel(request.mode)}',
+                      '${request.topic}  |  ${modeLabel(request.mode)}'
+                      '${request.lecturerMessage.isEmpty ? '' : '\nLecturer message: ${request.lecturerMessage}'}',
                     ),
-                    isThreeLine: true,
+                    isThreeLine: request.lecturerMessage.isNotEmpty,
                     trailing: Chip(label: Text(statusLabel(request.status))),
                   ),
                 );
@@ -1993,6 +2618,7 @@ Future<Uint8List> generateConsultationReportPdf(AppState state) async {
             'Topic',
             'Type',
             'Status',
+            'Lecturer message',
           ],
           data: state.requests.map((request) {
             final slot = state.slotById(request.slotId);
@@ -2004,6 +2630,7 @@ Future<Uint8List> generateConsultationReportPdf(AppState state) async {
               request.topic,
               modeLabel(request.mode),
               statusLabel(request.status),
+              request.lecturerMessage,
             ];
           }).toList(),
           headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
@@ -2018,6 +2645,7 @@ Future<Uint8List> generateConsultationReportPdf(AppState state) async {
             4: const pw.FlexColumnWidth(2),
             5: const pw.FlexColumnWidth(1),
             6: const pw.FlexColumnWidth(0.9),
+            7: const pw.FlexColumnWidth(1.7),
           },
         ),
       ],
