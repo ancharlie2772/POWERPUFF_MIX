@@ -94,5 +94,5 @@ INSERT IGNORE INTO admins (name, email, password_hash)
 VALUES (
   'System Admin',
   'admin@uum.edu',
-  '$2y$10$Gde8qC1deC96juw5trOMTeDeK/bj311VhK7S21DeEg2K/giq3RYBC'
+  '$2y$10$GYRDCWRkJCybyqFDxcbxJ.AY1GcDKsZ.C5jbTkfA5bj9w/sgQnxc2'
 );

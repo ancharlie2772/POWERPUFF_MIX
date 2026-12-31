@@ -13,7 +13,7 @@ class AuthApiException implements Exception {
 }
 
 class AuthApi {
-  AuthApi({http.Client? client, Uri? endpoint})
+  AuthApi({http.Client? client, Uri? endpoint, Uri? consultationEndpoint})
     : _client = client ?? http.Client(),
       _endpoint =
           endpoint ??
@@ -22,10 +22,22 @@ class AuthApi {
               'AUTH_API_URL',
               defaultValue: 'http://localhost/Student%20Consultation%20Booking%20System/api/auth.php',
             ),
-          );
+          ),
+      _consultationEndpoint =
+          consultationEndpoint ??
+          (endpoint ??
+                  Uri.parse(
+                    const String.fromEnvironment(
+                      'AUTH_API_URL',
+                      defaultValue: 'http://localhost/Student%20Consultation%20Booking%20System/api/auth.php',
+                    ),
+                  ))
+              .resolve('consultations.php');
 
   final http.Client _client;
   final Uri _endpoint;
+  final Uri _consultationEndpoint;
+  String? _token;
 
   Future<Map<String, dynamic>> login({
     required String role,
@@ -38,11 +50,29 @@ class AuthApi {
       'identifier': identifier,
       'password': password,
     });
+    final token = response['token'];
+    if (token is! String || token.isEmpty) {
+      throw const AuthApiException(
+        'The server did not create an authenticated session.',
+      );
+    }
+    _token = token;
     final user = response['user'];
     if (user is! Map<String, dynamic>) {
       throw const AuthApiException('The server returned an invalid user.');
     }
     return user;
+  }
+
+  bool get hasSession => _token != null;
+
+  Future<Map<String, dynamic>> consultationAction(
+    Map<String, Object?> body,
+  ) async {
+    if (_token == null) {
+      throw const AuthApiException('Sign in again to continue.');
+    }
+    return _post(body, authenticated: true);
   }
 
   Future<void> register({
@@ -66,13 +96,20 @@ class AuthApi {
     });
   }
 
-  Future<Map<String, dynamic>> _post(Map<String, Object?> body) async {
+  Future<Map<String, dynamic>> _post(
+    Map<String, Object?> body, {
+    bool authenticated = false,
+  }) async {
     late final http.Response response;
     try {
+      final headers = <String, String>{'Content-Type': 'application/json'};
+      if (authenticated) {
+        headers['Authorization'] = 'Bearer $_token';
+      }
       response = await _client
           .post(
-            _endpoint,
-            headers: const {'Content-Type': 'application/json'},
+            authenticated ? _consultationEndpoint : _endpoint,
+            headers: headers,
             body: jsonEncode(body),
           )
           .timeout(const Duration(seconds: 15));
@@ -106,5 +143,8 @@ class AuthApi {
     return responseBody;
   }
 
-  void close() => _client.close();
+  void close() {
+    _token = null;
+    _client.close();
+  }
 }

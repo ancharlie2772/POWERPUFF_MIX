@@ -25,25 +25,33 @@ flutter run -d chrome --dart-define=AUTH_API_URL=http://localhost/Student%20Cons
 
 For a fresh database, import [database/schema.sql](database/schema.sql) using
 phpMyAdmin's **Import** tab. It creates the `students`, `lecturers`, `admins`,
-`consultation_slots`, and `consultation_requests` tables.
+`consultation_slots`, `consultation_requests`, `auth_tokens`, and
+`consultation_reminders` tables.
 
 If the earlier `users` table already exists, import
 [database/migrate_users_to_role_tables.sql](database/migrate_users_to_role_tables.sql)
 once instead. It copies each role into its own table, updates the booking
 foreign keys, and then removes the old `users` table. Back up the database
 before running a migration. After either setup, import
+[database/migrate_consultation_persistence.sql](database/migrate_consultation_persistence.sql)
+once if the database was created before consultation persistence was added.
+Then import
 [database/seed_demo_accounts.sql](database/seed_demo_accounts.sql) to add or
-reset the local demo login accounts:
+reset the local demo accounts and sample consultation data:
 
 | Account | Login ID | Password |
 | --- | --- | --- |
-| Student | `314493` | `student123` |
-| Lecturer | `123` | `lecturer123` |
+| Student A | `290001` | `student123` |
+| Student B | `290002` | `student123` |
+| Lecturer A | `L001` | `lecturer123` |
+| Lecturer B | `L002` | `lecturer123` |
+| Lecturer C | `L003` | `lecturer123` |
 | Admin | `admin@uum.edu` | `admin123` |
 
 The seed stores password hashes and is safe to re-import for these demo
-accounts. These shared demo passwords are for local testing only; change them
-before exposing the system outside a local demo.
+accounts. It also adds sample slots for all three lecturers and a pending
+booking by Student A. These shared demo passwords are for local testing only;
+change them before exposing the system outside a local demo.
 
 The Flutter login and registration screens use [api/auth.php](api/auth.php).
 XAMPP's PHP needs the `pdo_mysql` extension enabled. The API defaults to the
@@ -56,9 +64,15 @@ staff ID; admins continue to sign in with their email. Passwords are stored as
 PHP password hashes. Lecturer self-registration does not verify employment,
 so add an institutional verification process before using it in production.
 
-Consultation slots and requests in the current Flutter app are still in-memory;
-this API currently persists account registration and login only. GitHub stores
-the application source and schema, not the live XAMPP database.
+The Flutter app now loads its people, consultation slots, bookings, lecturer
+messages, and reminder dismissal state from MySQL through
+[api/consultations.php](api/consultations.php). Approving a booking creates
+24-hour and 30-minute reminder records for the student and lecturer; delivery
+and dismissal timestamps are saved so dismissed reminders are not shown again.
+Reminder timing is derived from the approved booking rather than stored as a
+separate schedule.
+Consultation API requests use short-lived bearer tokens created at login.
+GitHub stores the application source and schema, not the live XAMPP database.
 
 ## Test
 

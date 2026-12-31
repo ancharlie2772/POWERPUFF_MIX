@@ -13,6 +13,19 @@ const _brandRed = Color(0xFFC1121F);
 const _deepRed = Color(0xFF78000B);
 const _softRed = Color(0xFFFFE7E8);
 
+String? _passwordValidationError(String password) {
+  if (password.length < 8) {
+    return 'Password must be at least 8 characters.';
+  }
+  if (!RegExp(r'[A-Z]').hasMatch(password) ||
+      !RegExp(r'[a-z]').hasMatch(password) ||
+      !RegExp(r'[0-9]').hasMatch(password) ||
+      !RegExp(r'[^A-Za-z0-9\s]').hasMatch(password)) {
+    return 'Password must include an uppercase letter, a lowercase letter, a number, and a symbol.';
+  }
+  return null;
+}
+
 void main() {
   runApp(const ConsultationApp());
 }
@@ -100,14 +113,181 @@ class AppState extends ChangeNotifier {
   final List<ConsultationRequest> requests = [];
   final List<String> _notifications = [];
   final Set<String> _shownReminderIds = {};
+  final List<ReminderRecord> _reminderRecords = [];
+  bool _databaseBacked = false;
+  String? _lastSyncError;
   AppUser? currentUser;
 
-  void authenticateUser(AppUser user) {
-    if (!users.any((existing) => existing.id == user.id)) {
-      users.add(user);
+  Future<void> authenticateUser(AppUser user) async {
+    final snapshot = await authApi.consultationAction({'action': 'load'});
+    final loadedUsers = _usersFromDatabase(snapshot['users']);
+    final loadedSlots = _slotsFromDatabase(snapshot['slots']);
+    final loadedRequests = _requestsFromDatabase(snapshot['requests']);
+    final loadedReminders = _remindersFromDatabase(snapshot['reminders']);
+    if (!loadedUsers.any((item) => item.id == user.id)) {
+      loadedUsers.add(user);
     }
-    currentUser = user;
+    users
+      ..clear()
+      ..addAll(loadedUsers);
+    slots
+      ..clear()
+      ..addAll(loadedSlots);
+    requests
+      ..clear()
+      ..addAll(loadedRequests);
+    _reminderRecords
+      ..clear()
+      ..addAll(loadedReminders);
+    currentUser = users.firstWhere((item) => item.id == user.id);
+    _databaseBacked = true;
+    _lastSyncError = null;
     notifyListeners();
+  }
+
+  Future<void> refreshPersistedData() async {
+    if (!_databaseBacked) return;
+    try {
+      final snapshot = await authApi.consultationAction({'action': 'load'});
+      final loadedUsers = _usersFromDatabase(snapshot['users']);
+      final loadedSlots = _slotsFromDatabase(snapshot['slots']);
+      final loadedRequests = _requestsFromDatabase(snapshot['requests']);
+      final loadedReminders = _remindersFromDatabase(snapshot['reminders']);
+      final userId = currentUser?.id;
+      if (userId == null) return;
+      if (!loadedUsers.any((item) => item.id == userId)) {
+        throw const FormatException(
+          'The signed-in account was not returned by the server.',
+        );
+      }
+      final previousMessages = {
+        for (final request in requests) request.id: request.lecturerMessage,
+      };
+      final signedInUser = currentUser!;
+      if (signedInUser.role == UserRole.student) {
+        for (final request in loadedRequests) {
+          final previousMessage = previousMessages[request.id] ?? '';
+          if (request.studentId == signedInUser.id &&
+              request.lecturerMessage.isNotEmpty &&
+              request.lecturerMessage != previousMessage) {
+            _notifications.add(
+              'New lecturer message for ${request.topic}: '
+              '${request.lecturerMessage}',
+            );
+          }
+        }
+      }
+      users
+        ..clear()
+        ..addAll(loadedUsers);
+      slots
+        ..clear()
+        ..addAll(loadedSlots);
+      requests
+        ..clear()
+        ..addAll(loadedRequests);
+      _reminderRecords
+        ..clear()
+        ..addAll(loadedReminders);
+      currentUser = users.firstWhere((item) => item.id == userId);
+      _lastSyncError = null;
+      notifyListeners();
+    } on AuthApiException catch (error) {
+      if (_lastSyncError == error.message) return;
+      _lastSyncError = error.message;
+      _notifications.add('Database refresh failed: ${error.message}');
+      notifyListeners();
+    } on FormatException catch (error) {
+      if (_lastSyncError == error.message) return;
+      _lastSyncError = error.message;
+      _notifications.add('Database refresh failed: ${error.message}');
+      notifyListeners();
+    }
+  }
+
+  List<AppUser> _usersFromDatabase(Object? data) {
+    if (data is! List) {
+      throw const FormatException('Invalid user data from the server.');
+    }
+    return data.map((item) {
+      if (item is! Map<String, dynamic>) {
+        throw const FormatException('Invalid user data from the server.');
+      }
+      return AppUser(
+        id: item['id'] as String,
+        name: item['name'] as String,
+        email: item['email'] as String,
+        password: '',
+        role: UserRole.values.byName(item['role'] as String),
+        matricNo: item['matric_no'] as String?,
+        staffId: item['staff_id'] as String?,
+        department: item['department'] as String?,
+        office: item['office'] as String?,
+      );
+    }).toList();
+  }
+
+  List<ConsultationSlot> _slotsFromDatabase(Object? data) {
+    if (data is! List) {
+      throw const FormatException('Invalid slot data from the server.');
+    }
+    return data.map((item) {
+      if (item is! Map<String, dynamic>) {
+        throw const FormatException('Invalid slot data from the server.');
+      }
+      return ConsultationSlot(
+        id: item['id'] as String,
+        lecturerId: item['lecturer_id'] as String,
+        date: DateTime.parse(item['date'] as String),
+        startTime: item['start_time'] as String,
+        endTime: item['end_time'] as String,
+        mode: ConsultationMode.values.byName(item['mode'] as String),
+        location: item['location'] as String?,
+        meetingLink: item['meeting_link'] as String?,
+      );
+    }).toList();
+  }
+
+  List<ConsultationRequest> _requestsFromDatabase(Object? data) {
+    if (data is! List) {
+      throw const FormatException('Invalid consultation data from the server.');
+    }
+    return data.map((item) {
+      if (item is! Map<String, dynamic>) {
+        throw const FormatException(
+          'Invalid consultation data from the server.',
+        );
+      }
+      return ConsultationRequest(
+        id: item['id'] as String,
+        studentId: item['student_id'] as String,
+        slotId: item['slot_id'] as String,
+        topic: item['topic'] as String,
+        mode: ConsultationMode.values.byName(item['mode'] as String),
+        status: BookingStatus.values.byName(item['status'] as String),
+        lecturerMessage: item['lecturer_message'] as String? ?? '',
+      );
+    }).toList();
+  }
+
+  List<ReminderRecord> _remindersFromDatabase(Object? data) {
+    if (data is! List) {
+      throw const FormatException('Invalid reminder data from the server.');
+    }
+    return data.map((item) {
+      if (item is! Map<String, dynamic>) {
+        throw const FormatException('Invalid reminder data from the server.');
+      }
+      return ReminderRecord(
+        id: item['id'] as String,
+        requestId: item['request_id'] as String,
+        type: item['type'] as String,
+        dueAt: DateTime.parse(item['due_at'] as String),
+        deliveredAt: item['delivered_at'] == null
+            ? null
+            : DateTime.parse(item['delivered_at'] as String),
+      );
+    }).toList();
   }
 
   void _seedData() {
@@ -150,6 +330,16 @@ class AppState extends ChangeNotifier {
         office: 'B14',
       ),
       AppUser(
+        id: 'lecturer-3',
+        name: 'Dr. Lecturer C',
+        email: 'lecturer3@uum.edu',
+        password: 'lecturer123',
+        role: UserRole.lecturer,
+        staffId: 'L003',
+        department: 'SOC',
+        office: 'B15',
+      ),
+      AppUser(
         id: 'admin-1',
         name: 'System Admin',
         email: 'admin@uum.edu',
@@ -184,6 +374,15 @@ class AppState extends ChangeNotifier {
         endTime: '11:30',
         mode: ConsultationMode.faceToFace,
         location: 'Room C-03',
+      ),
+      ConsultationSlot(
+        id: 'slot-4',
+        lecturerId: 'lecturer-3',
+        date: tomorrow.add(const Duration(days: 3)),
+        startTime: '10:00',
+        endTime: '10:30',
+        mode: ConsultationMode.online,
+        meetingLink: 'https://example.com/meeting-c',
       ),
     ]);
     requests.add(
@@ -247,8 +446,9 @@ class AppState extends ChangeNotifier {
       final uri = Uri.tryParse(meetingLink!.trim());
       if (uri == null ||
           !uri.hasScheme ||
-          (uri.scheme != 'http' && uri.scheme != 'https'))
+          (uri.scheme != 'http' && uri.scheme != 'https')) {
         return 'A valid http or https meeting link is required.';
+      }
     }
     slots.add(
       ConsultationSlot(
@@ -266,6 +466,33 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  Future<String?> createSlotPersisted({
+    required DateTime date,
+    required String startTime,
+    required String endTime,
+    required ConsultationMode mode,
+    String? location,
+    String? meetingLink,
+  }) async {
+    try {
+      final response = await authApi.consultationAction({
+        'action': 'slot_create',
+        'date': date.toIso8601String().substring(0, 10),
+        'start_time': startTime,
+        'end_time': endTime,
+        'mode': mode.name,
+        'location': location,
+        'meeting_link': meetingLink,
+      });
+      final slot = _slotsFromDatabase([response['slot']]).single;
+      slots.add(slot);
+      notifyListeners();
+      return null;
+    } on AuthApiException catch (error) {
+      return error.message;
+    }
+  }
+
   bool slotIsActive(String slotId) => requests.any(
     (request) =>
         request.slotId == slotId &&
@@ -279,19 +506,25 @@ class AppState extends ChangeNotifier {
     required String topic,
     required ConsultationMode mode,
   }) {
-    if (currentUser?.role != UserRole.student)
+    if (currentUser?.role != UserRole.student) {
       return 'Only students can make bookings.';
-    if (topic.trim().isEmpty) return 'Topic is required.';
-    if (!slots.any((slot) => slot.id == slotId))
+    }
+    if (topic.trim().isEmpty) {
+      return 'Topic is required.';
+    }
+    if (!slots.any((slot) => slot.id == slotId)) {
       return 'The selected consultation slot does not exist.';
-    if (slotIsActive(slotId))
+    }
+    if (slotIsActive(slotId)) {
       return 'This consultation slot is no longer available.';
+    }
     final slot = slots.firstWhere((item) => item.id == slotId);
     if (!consultationStart(slot).isAfter(DateTime.now())) {
       return 'This consultation slot has already passed.';
     }
-    if (slot.mode != mode)
+    if (slot.mode != mode) {
       return 'Please select the consultation type offered for this slot.';
+    }
     requests.add(
       ConsultationRequest(
         id: 'request-${requests.length + 1}',
@@ -304,6 +537,26 @@ class AppState extends ChangeNotifier {
     );
     notifyListeners();
     return null;
+  }
+
+  Future<String?> requestBookingPersisted({
+    required String slotId,
+    required String topic,
+    required ConsultationMode mode,
+  }) async {
+    try {
+      final response = await authApi.consultationAction({
+        'action': 'request_create',
+        'slot_id': slotId,
+        'topic': topic,
+        'mode': mode.name,
+      });
+      requests.add(_requestsFromDatabase([response['request']]).single);
+      notifyListeners();
+      return null;
+    } on AuthApiException catch (error) {
+      return error.message;
+    }
   }
 
   bool canTransition(String requestId, BookingStatus nextStatus) {
@@ -357,6 +610,33 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  Future<bool> setRequestStatusPersisted(
+    String requestId,
+    BookingStatus status,
+  ) async {
+    try {
+      final response = await authApi.consultationAction({
+        'action': 'request_status',
+        'request_id': requestId,
+        'status': status.name,
+      });
+      if (status == BookingStatus.approved) {
+        _reminderRecords.addAll(_remindersFromDatabase(response['reminders']));
+      }
+      final request = requests.firstWhere((item) => item.id == requestId);
+      request.status = status;
+      _notifications.add(
+        'Consultation status updated to ${statusLabel(status)}.',
+      );
+      notifyListeners();
+      return true;
+    } on AuthApiException catch (error) {
+      _notifications.add(error.message);
+      notifyListeners();
+      return false;
+    }
+  }
+
   bool updateLecturerMessage(String requestId, String message) {
     final matches = requests.where((item) => item.id == requestId);
     if (matches.isEmpty || currentUser?.role != UserRole.lecturer) {
@@ -378,6 +658,27 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  Future<bool> updateLecturerMessagePersisted(
+    String requestId,
+    String message,
+  ) async {
+    try {
+      final response = await authApi.consultationAction({
+        'action': 'request_message',
+        'request_id': requestId,
+        'message': message.trim(),
+      });
+      requests.firstWhere((item) => item.id == requestId).lecturerMessage =
+          response['message'] as String;
+      notifyListeners();
+      return true;
+    } on AuthApiException catch (error) {
+      _notifications.add(error.message);
+      notifyListeners();
+      return false;
+    }
+  }
+
   List<String> takeNotifications() {
     final notifications = List<String>.of(_notifications);
     _notifications.clear();
@@ -388,6 +689,49 @@ class AppState extends ChangeNotifier {
     final user = currentUser;
     if (user == null) return const [];
     final reminders = <UpcomingReminder>[];
+    if (_databaseBacked) {
+      for (final record in _reminderRecords) {
+        if (record.dueAt.isAfter(now)) continue;
+        final matchingRequests = requests.where(
+          (request) => request.id == record.requestId,
+        );
+        if (matchingRequests.isEmpty ||
+            matchingRequests.first.status != BookingStatus.approved) {
+          continue;
+        }
+        final matchingSlots = slots.where(
+          (slot) => slot.id == matchingRequests.first.slotId,
+        );
+        if (matchingSlots.isEmpty) continue;
+        final slot = matchingSlots.first;
+        final remaining = consultationStart(slot).difference(now);
+        if (!remaining.isNegative &&
+            remaining > Duration.zero &&
+            remaining <= const Duration(minutes: 30)) {
+          if (record.type != '30m') continue;
+        } else if (remaining > const Duration(minutes: 30) &&
+            remaining <= const Duration(hours: 24)) {
+          if (record.type != '24h') continue;
+        } else {
+          continue;
+        }
+        if (user.id != matchingRequests.first.studentId &&
+            user.id != slot.lecturerId) {
+          continue;
+        }
+        reminders.add(
+          UpcomingReminder(
+            id: record.id,
+            request: matchingRequests.first,
+            slot: slot,
+            due: record.type == '24h'
+                ? const Duration(hours: 24)
+                : const Duration(minutes: 30),
+          ),
+        );
+      }
+      return reminders;
+    }
     for (final request in requests) {
       if (request.status != BookingStatus.approved) continue;
       final matchingSlots = slots.where((slot) => slot.id == request.slotId);
@@ -405,10 +749,55 @@ class AppState extends ChangeNotifier {
       if (due == null) continue;
       final reminderId = '${user.id}:${request.id}:${due.inMinutes}';
       if (_shownReminderIds.add(reminderId)) {
-        reminders.add(UpcomingReminder(request: request, slot: slot, due: due));
+        reminders.add(
+          UpcomingReminder(
+            id: reminderId,
+            request: request,
+            slot: slot,
+            due: due,
+          ),
+        );
       }
     }
     return reminders;
+  }
+
+  Future<void> dismissReminder(String reminderId) async {
+    if (!_databaseBacked) return;
+    await authApi.consultationAction({
+      'action': 'reminder_dismiss',
+      'reminder_id': reminderId,
+    });
+    _reminderRecords.removeWhere((record) => record.id == reminderId);
+  }
+
+  Future<void> markReminderDelivered(String reminderId) async {
+    if (!_databaseBacked) return;
+    try {
+      final response = await authApi.consultationAction({
+        'action': 'reminder_delivered',
+        'reminder_id': reminderId,
+      });
+      final deliveredAt = DateTime.parse(response['delivered_at'] as String);
+      final index = _reminderRecords.indexWhere(
+        (record) => record.id == reminderId,
+      );
+      if (index >= 0) {
+        final record = _reminderRecords[index];
+        _reminderRecords[index] = ReminderRecord(
+          id: record.id,
+          requestId: record.requestId,
+          type: record.type,
+          dueAt: record.dueAt,
+          deliveredAt: deliveredAt,
+        );
+      }
+    } on AuthApiException catch (error) {
+      _notifications.add(
+        'Reminder delivery could not be saved: ${error.message}',
+      );
+      notifyListeners();
+    }
   }
 
   String? addAccount({
@@ -421,13 +810,17 @@ class AppState extends ChangeNotifier {
     String? department,
     String? office,
   }) {
-    if (currentUser?.role != UserRole.admin) return 'Admin access is required.';
-    if (name.trim().isEmpty || email.trim().isEmpty || password.isEmpty)
+    if (currentUser?.role != UserRole.admin) {
+      return 'Admin access is required.';
+    }
+    if (name.trim().isEmpty || email.trim().isEmpty || password.isEmpty) {
       return 'Name, email and password are required.';
+    }
     if (users.any(
       (user) => user.email.toLowerCase() == email.trim().toLowerCase(),
-    ))
+    )) {
       return 'An account with this email already exists.';
+    }
     users.add(
       AppUser(
         id: '${role.name}-${users.length + 1}',
@@ -445,6 +838,36 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  Future<String?> addAccountPersisted({
+    required String name,
+    required String email,
+    required String password,
+    required UserRole role,
+    String? matricNo,
+    String? staffId,
+    String? department,
+    String? office,
+  }) async {
+    try {
+      final response = await authApi.consultationAction({
+        'action': 'account_create',
+        'name': name.trim(),
+        'email': email.trim(),
+        'password': password,
+        'role': role.name,
+        'identifier': role == UserRole.student ? matricNo : staffId,
+        'department': department,
+        'office': office,
+      });
+      final loadedUser = _usersFromDatabase([response['user']]).single;
+      users.add(loadedUser);
+      notifyListeners();
+      return null;
+    } on AuthApiException catch (error) {
+      return error.message;
+    }
+  }
+
   AppUser userById(String id) => users.firstWhere((user) => user.id == id);
   ConsultationSlot slotById(String id) =>
       slots.firstWhere((slot) => slot.id == id);
@@ -452,14 +875,32 @@ class AppState extends ChangeNotifier {
 
 class UpcomingReminder {
   const UpcomingReminder({
+    required this.id,
     required this.request,
     required this.slot,
     required this.due,
   });
 
+  final String id;
   final ConsultationRequest request;
   final ConsultationSlot slot;
   final Duration due;
+}
+
+class ReminderRecord {
+  const ReminderRecord({
+    required this.id,
+    required this.requestId,
+    required this.type,
+    required this.dueAt,
+    required this.deliveredAt,
+  });
+
+  final String id;
+  final String requestId;
+  final String type;
+  final DateTime dueAt;
+  final DateTime? deliveredAt;
 }
 
 DateTime consultationStart(ConsultationSlot slot) {
@@ -564,77 +1005,73 @@ class _ConsultationAppState extends State<ConsultationApp> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: state,
-      builder: (context, _) {
-        return MaterialApp(
-          debugShowCheckedModeBanner: false,
-          title: 'Student Consultation Booking System',
-          theme: ThemeData(
-            useMaterial3: true,
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: _brandRed,
-              brightness: Brightness.light,
-            ),
-            scaffoldBackgroundColor: const Color(0xFFFFF8F7),
-            appBarTheme: const AppBarTheme(
-              backgroundColor: Colors.white,
-              surfaceTintColor: Colors.transparent,
-              elevation: 0,
-              foregroundColor: Color(0xFF292124),
-            ),
-            cardTheme: CardThemeData(
-              color: Colors.white,
-              elevation: 1,
-              surfaceTintColor: Colors.transparent,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: const BorderSide(color: Color(0xFFF0E6E6)),
-              ),
-            ),
-            inputDecorationTheme: InputDecorationTheme(
-              filled: true,
-              fillColor: Colors.white,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: Color(0xFFE7DADA)),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: _brandRed, width: 2),
-              ),
-            ),
-            filledButtonTheme: FilledButtonThemeData(
-              style: FilledButton.styleFrom(
-                backgroundColor: _brandRed,
-                foregroundColor: Colors.white,
-                minimumSize: const Size(48, 48),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(13),
-                ),
-              ),
-            ),
-            outlinedButtonTheme: OutlinedButtonThemeData(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: _brandRed,
-                side: const BorderSide(color: _brandRed),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(13),
-                ),
-              ),
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Student Consultation Booking System',
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: _brandRed,
+          brightness: Brightness.light,
+        ),
+        scaffoldBackgroundColor: const Color(0xFFFFF8F7),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          foregroundColor: Color(0xFF292124),
+        ),
+        cardTheme: CardThemeData(
+          color: Colors.white,
+          elevation: 1,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: Color(0xFFF0E6E6)),
+          ),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFE7DADA)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: _brandRed, width: 2),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: _brandRed,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(48, 48),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(13),
             ),
           ),
-          home: AppScope(
-            state: state,
-            child: state.currentUser == null
-                ? const LoginPage()
-                : RoleShell(user: state.currentUser!),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: _brandRed,
+            side: const BorderSide(color: _brandRed),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(13),
+            ),
           ),
-        );
-      },
+        ),
+      ),
+      home: AnimatedBuilder(
+        animation: state,
+        builder: (context, _) => AppScope(
+          state: state,
+          child: state.currentUser == null
+              ? const LoginPage()
+              : RoleShell(user: state.currentUser!),
+        ),
+      ),
     );
   }
 }
@@ -891,7 +1328,7 @@ class _LoginPageState extends State<LoginPage> {
         identifier: identifierController.text.trim(),
         password: passwordController.text,
       );
-      state.authenticateUser(
+      await state.authenticateUser(
         AppUser(
           id: result['id'] as String,
           name: result['name'] as String,
@@ -906,6 +1343,12 @@ class _LoginPageState extends State<LoginPage> {
       );
     } on AuthApiException catch (exception) {
       if (mounted) setState(() => error = exception.message);
+    } on FormatException catch (_) {
+      if (mounted) {
+        setState(
+          () => error = 'The server returned incomplete consultation data.',
+        );
+      }
     } finally {
       if (mounted) setState(() => working = false);
     }
@@ -1005,8 +1448,11 @@ class _RegistrationDialogState extends State<RegistrationDialog> {
               const SizedBox(height: 12),
               _registrationField(
                 passwordController,
-                'Password (at least 8 characters)',
+                'Password',
                 obscureText: true,
+                helperText:
+                    'At least 8 characters, with uppercase and lowercase '
+                    'letters, a number, and a symbol.',
               ),
               const SizedBox(height: 12),
               _registrationField(
@@ -1052,6 +1498,7 @@ class _RegistrationDialogState extends State<RegistrationDialog> {
     String label, {
     TextInputType? keyboardType,
     bool obscureText = false,
+    String? helperText,
   }) {
     return TextField(
       controller: controller,
@@ -1059,6 +1506,7 @@ class _RegistrationDialogState extends State<RegistrationDialog> {
       obscureText: obscureText,
       decoration: InputDecoration(
         labelText: label,
+        helperText: helperText,
         border: const OutlineInputBorder(),
       ),
     );
@@ -1072,8 +1520,9 @@ class _RegistrationDialogState extends State<RegistrationDialog> {
       setState(() => error = 'Complete all required fields.');
       return;
     }
-    if (passwordController.text.length < 8) {
-      setState(() => error = 'Password must be at least 8 characters.');
+    final passwordError = _passwordValidationError(passwordController.text);
+    if (passwordError != null) {
+      setState(() => error = passwordError);
       return;
     }
     if (passwordController.text != confirmPasswordController.text) {
@@ -1124,6 +1573,7 @@ class _RoleShellState extends State<RoleShell> {
   AppState? _listenedState;
   Timer? _reminderTimer;
   bool _showingReminder = false;
+  bool _checkingReminders = false;
 
   @override
   void didChangeDependencies() {
@@ -1164,39 +1614,62 @@ class _RoleShellState extends State<RoleShell> {
   }
 
   Future<void> _checkUpcomingReminders(AppState state) async {
-    if (!mounted || _showingReminder) return;
-    final reminders = state.checkUpcomingReminders(DateTime.now());
-    if (reminders.isEmpty) return;
-    _showingReminder = true;
-    for (final reminder in reminders) {
-      if (!mounted) break;
-      final lecturer = state.userById(reminder.slot.lecturerId);
-      final student = state.userById(reminder.request.studentId);
-      final isStudent = state.currentUser?.role == UserRole.student;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          icon: const Icon(Icons.notifications_active_outlined),
-          title: Text(
-            reminder.due == const Duration(hours: 24)
-                ? 'Consultation tomorrow'
-                : 'Consultation starting soon',
-          ),
-          content: Text(
-            '${isStudent ? lecturer.name : student.name}\n'
-            '${dateLabel(reminder.slot.date)} at ${reminder.slot.startTime}\n'
-            'Topic: ${reminder.request.topic}',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Dismiss'),
+    if (!mounted || _showingReminder || _checkingReminders) return;
+    _checkingReminders = true;
+    try {
+      await state.refreshPersistedData();
+      if (!mounted) return;
+      final reminders = state.checkUpcomingReminders(DateTime.now());
+      if (reminders.isEmpty) return;
+      _showingReminder = true;
+      try {
+        for (final reminder in reminders) {
+          if (!mounted) break;
+          await state.markReminderDelivered(reminder.id);
+          if (!mounted) break;
+          final lecturer = state.userById(reminder.slot.lecturerId);
+          final student = state.userById(reminder.request.studentId);
+          final isStudent = state.currentUser?.role == UserRole.student;
+          await showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              icon: const Icon(Icons.notifications_active_outlined),
+              title: Text(
+                reminder.due == const Duration(hours: 24)
+                    ? 'Consultation tomorrow'
+                    : 'Consultation starting soon',
+              ),
+              content: Text(
+                '${isStudent ? lecturer.name : student.name}\n'
+                '${dateLabel(reminder.slot.date)} at ${reminder.slot.startTime}\n'
+                'Topic: ${reminder.request.topic}',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () async {
+                    try {
+                      await state.dismissReminder(reminder.id);
+                      if (context.mounted) Navigator.pop(context);
+                    } on AuthApiException catch (error) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(
+                          context,
+                        ).showSnackBar(SnackBar(content: Text(error.message)));
+                      }
+                    }
+                  },
+                  child: const Text('Dismiss'),
+                ),
+              ],
             ),
-          ],
-        ),
-      );
+          );
+        }
+      } finally {
+        _showingReminder = false;
+      }
+    } finally {
+      _checkingReminders = false;
     }
-    _showingReminder = false;
   }
 
   @override
@@ -1635,6 +2108,7 @@ class RequestDialog extends StatefulWidget {
 class _RequestDialogState extends State<RequestDialog> {
   final topicController = TextEditingController();
   String? error;
+  bool working = false;
 
   @override
   void dispose() {
@@ -1680,25 +2154,30 @@ class _RequestDialogState extends State<RequestDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () {
-            final result = state.requestBooking(
-              slotId: widget.slot.id,
-              topic: topicController.text,
-              mode: widget.slot.mode,
-            );
-            if (result != null) {
-              setState(() => error = result);
-            } else {
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text(
-                    'Consultation request submitted with Pending status.',
-                  ),
-                ),
-              );
-            }
-          },
+          onPressed: working
+              ? null
+              : () async {
+                  setState(() => working = true);
+                  final result = await state.requestBookingPersisted(
+                    slotId: widget.slot.id,
+                    topic: topicController.text,
+                    mode: widget.slot.mode,
+                  );
+                  if (!context.mounted) return;
+                  setState(() => working = false);
+                  if (result != null) {
+                    setState(() => error = result);
+                  } else {
+                    Navigator.pop(context);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Consultation request submitted with Pending status.',
+                        ),
+                      ),
+                    );
+                  }
+                },
           child: const Text('Submit request'),
         ),
       ],
@@ -1801,10 +2280,11 @@ class StudentRequestsPage extends StatelessWidget {
                             if (request.status == BookingStatus.pending ||
                                 request.status == BookingStatus.approved)
                               TextButton(
-                                onPressed: () => state.setRequestStatus(
-                                  request.id,
-                                  BookingStatus.cancelled,
-                                ),
+                                onPressed: () =>
+                                    state.setRequestStatusPersisted(
+                                      request.id,
+                                      BookingStatus.cancelled,
+                                    ),
                                 child: const Text('Cancel'),
                               ),
                           ],
@@ -1933,8 +2413,8 @@ class _CreateSlotPageState extends State<CreateSlotPage> {
                 ],
                 const SizedBox(height: 16),
                 FilledButton(
-                  onPressed: () {
-                    final result = state.createSlot(
+                  onPressed: () async {
+                    final result = await state.createSlotPersisted(
                       date: date,
                       startTime: startTime,
                       endTime: endTime,
@@ -1942,6 +2422,7 @@ class _CreateSlotPageState extends State<CreateSlotPage> {
                       location: locationController.text,
                       meetingLink: linkController.text,
                     );
+                    if (!mounted) return;
                     setState(
                       () => message = result ?? 'Slot created successfully.',
                     );
@@ -2062,7 +2543,7 @@ class LecturerRequestsPage extends StatelessWidget {
                             request.status == BookingStatus.approved) ...[
                           const SizedBox(width: 8),
                           TextButton(
-                            onPressed: () => state.setRequestStatus(
+                            onPressed: () => state.setRequestStatusPersisted(
                               request.id,
                               BookingStatus.cancelled,
                             ),
@@ -2071,7 +2552,7 @@ class LecturerRequestsPage extends StatelessWidget {
                         ],
                         if (request.status == BookingStatus.pending) ...[
                           OutlinedButton(
-                            onPressed: () => state.setRequestStatus(
+                            onPressed: () => state.setRequestStatusPersisted(
                               request.id,
                               BookingStatus.rejected,
                             ),
@@ -2079,7 +2560,7 @@ class LecturerRequestsPage extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           FilledButton(
-                            onPressed: () => state.setRequestStatus(
+                            onPressed: () => state.setRequestStatusPersisted(
                               request.id,
                               BookingStatus.approved,
                             ),
@@ -2133,8 +2614,13 @@ Future<void> _editLecturerMessage(
         ],
       ),
     );
+    if (!context.mounted || message == null) return;
+    final updated = await state.updateLecturerMessagePersisted(
+      request.id,
+      message,
+    );
     if (!context.mounted) return;
-    if (message != null && !state.updateLecturerMessage(request.id, message)) {
+    if (!updated) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not update the lecturer message.')),
       );
@@ -2218,10 +2704,11 @@ class LecturerUpcomingPage extends StatelessWidget {
                         const SizedBox(width: 8),
                         request.status == BookingStatus.approved
                             ? FilledButton(
-                                onPressed: () => state.setRequestStatus(
-                                  request.id,
-                                  BookingStatus.completed,
-                                ),
+                                onPressed: () =>
+                                    state.setRequestStatusPersisted(
+                                      request.id,
+                                      BookingStatus.completed,
+                                    ),
                                 child: const Text('Mark completed'),
                               )
                             : const Chip(label: Text('Completed')),
@@ -2470,8 +2957,15 @@ class _AdminAccountsPageState extends State<AdminAccountsPage> {
                     ],
                     const SizedBox(height: 12),
                     FilledButton(
-                      onPressed: () {
-                        final result = state.addAccount(
+                      onPressed: () async {
+                        final passwordError = _passwordValidationError(
+                          passwordController.text,
+                        );
+                        if (passwordError != null) {
+                          setState(() => message = passwordError);
+                          return;
+                        }
+                        final result = await state.addAccountPersisted(
                           name: nameController.text,
                           email: emailController.text,
                           password: passwordController.text,
@@ -2483,6 +2977,7 @@ class _AdminAccountsPageState extends State<AdminAccountsPage> {
                               ? detailController.text
                               : null,
                         );
+                        if (!mounted) return;
                         setState(
                           () => message =
                               result ?? 'Account created successfully.',

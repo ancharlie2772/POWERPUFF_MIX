@@ -16,8 +16,9 @@ void main() {
         expect(body['identifier'], '290001');
         return http.Response(
           jsonEncode({
+            'token': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
             'user': {
-              'id': '3',
+              'id': 'student-3',
               'name': 'Student A',
               'email': 'student@uum.edu',
             },
@@ -34,7 +35,8 @@ void main() {
       password: 'secure-password',
     );
 
-    expect(user['id'], '3');
+    expect(user['id'], 'student-3');
+    expect(api.hasSession, isTrue);
   });
 
   test('Registration sends the selected account type and ID', () async {

@@ -17,6 +17,250 @@ void main() {
     expect(find.textContaining('Demo accounts'), findsNothing);
   });
 
+  testWidgets('Logging in and out keeps the app scope mounted', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    await tester.pumpWidget(ConsultationApp(authApi: _studentAuthApi()));
+
+    await tester.enterText(find.byType(TextField).at(0), '290001');
+    await tester.enterText(find.byType(TextField).at(1), 'student123');
+    await tester.tap(find.text('Log in'));
+    await tester.pumpAndSettle();
+    expect(find.text('Available Slots'), findsOneWidget);
+
+    AppScope.of(tester.element(find.byType(RoleShell))).logout();
+    await tester.pumpAndSettle();
+    expect(find.text('Log in'), findsOneWidget);
+    await tester.binding.setSurfaceSize(null);
+  });
+
+  test('Demo directory contains two students and all three lecturers', () {
+    final state = AppState();
+
+    expect(
+      state.users.where((user) => user.role == UserRole.student).length,
+      2,
+    );
+    expect(
+      state.users.where((user) => user.role == UserRole.lecturer).length,
+      3,
+    );
+    expect(
+      state.slots.map((slot) => slot.lecturerId).toSet(),
+      containsAll(['lecturer-1', 'lecturer-2', 'lecturer-3']),
+    );
+  });
+
+  test('Persisted reminders honor the nearest reminder threshold', () async {
+    final start = DateTime(2027, 1, 1, 10);
+    final api = AuthApi(
+      client: MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (request.url.path.endsWith('auth.php')) {
+          return http.Response(
+            jsonEncode({
+              'token': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+              'user': {
+                'id': 'student-7',
+                'name': 'Student A',
+                'email': 'student@uum.edu',
+                'role': 'student',
+              },
+            }),
+            200,
+          );
+        }
+        expect(body['action'], 'load');
+        return http.Response(
+          jsonEncode({
+            'users': [
+              {
+                'id': 'student-7',
+                'name': 'Student A',
+                'email': 'student@uum.edu',
+                'role': 'student',
+              },
+              {
+                'id': 'lecturer-4',
+                'name': 'Dr. Lecturer A',
+                'email': '',
+                'role': 'lecturer',
+              },
+            ],
+            'slots': [
+              {
+                'id': 'slot-9',
+                'lecturer_id': 'lecturer-4',
+                'date': '2027-01-01',
+                'start_time': '10:00',
+                'end_time': '10:30',
+                'mode': 'online',
+                'meeting_link': 'https://example.com/meeting',
+                'location': null,
+              },
+            ],
+            'requests': [
+              {
+                'id': 'request-8',
+                'student_id': 'student-7',
+                'slot_id': 'slot-9',
+                'topic': 'Project discussion',
+                'mode': 'online',
+                'status': 'approved',
+                'lecturer_message': '',
+              },
+            ],
+            'reminders': [
+              {
+                'id': '12',
+                'request_id': 'request-8',
+                'type': '24h',
+                'due_at': start
+                    .subtract(const Duration(hours: 24))
+                    .toIso8601String(),
+              },
+              {
+                'id': '13',
+                'request_id': 'request-8',
+                'type': '30m',
+                'due_at': start
+                    .subtract(const Duration(minutes: 30))
+                    .toIso8601String(),
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    addTearDown(api.close);
+    final login = await api.login(
+      role: 'student',
+      identifier: '290007',
+      password: 'secure-password',
+    );
+    final state = AppState(authApi: api);
+    await state.authenticateUser(
+      AppUser(
+        id: login['id'] as String,
+        name: login['name'] as String,
+        email: login['email'] as String,
+        password: '',
+        role: UserRole.student,
+      ),
+    );
+
+    final reminders = state.checkUpcomingReminders(
+      start.subtract(const Duration(minutes: 10)),
+    );
+
+    expect(reminders, hasLength(1));
+    expect(reminders.single.id, '13');
+    expect(reminders.single.due, const Duration(minutes: 30));
+  });
+
+  test(
+    'Student is notified when a lecturer message arrives on refresh',
+    () async {
+      var loadCount = 0;
+      final api = AuthApi(
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('auth.php')) {
+            return http.Response(
+              jsonEncode({
+                'token': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                'user': {
+                  'id': 'student-7',
+                  'name': 'Student A',
+                  'email': 'student@uum.edu',
+                  'role': 'student',
+                },
+              }),
+              200,
+            );
+          }
+          loadCount++;
+          return http.Response(
+            jsonEncode({
+              'users': [
+                {
+                  'id': 'student-7',
+                  'name': 'Student A',
+                  'email': 'student@uum.edu',
+                  'role': 'student',
+                },
+                {
+                  'id': 'lecturer-4',
+                  'name': 'Dr. Lecturer A',
+                  'email': '',
+                  'role': 'lecturer',
+                },
+              ],
+              'slots': [
+                {
+                  'id': 'slot-9',
+                  'lecturer_id': 'lecturer-4',
+                  'date': '2027-01-01',
+                  'start_time': '10:00',
+                  'end_time': '10:30',
+                  'mode': 'online',
+                  'meeting_link': 'https://example.com/meeting',
+                  'location': null,
+                },
+              ],
+              'requests': [
+                {
+                  'id': 'request-8',
+                  'student_id': 'student-7',
+                  'slot_id': 'slot-9',
+                  'topic': 'Project discussion',
+                  'mode': 'online',
+                  'status': 'approved',
+                  'lecturer_message': loadCount == 1
+                      ? ''
+                      : 'Please use the updated meeting link.',
+                },
+              ],
+              'reminders': [],
+            }),
+            200,
+          );
+        }),
+      );
+      addTearDown(api.close);
+      final login = await api.login(
+        role: 'student',
+        identifier: '290007',
+        password: 'secure-password',
+      );
+      final state = AppState(authApi: api);
+      await state.authenticateUser(
+        AppUser(
+          id: login['id'] as String,
+          name: login['name'] as String,
+          email: login['email'] as String,
+          password: '',
+          role: UserRole.student,
+        ),
+      );
+
+      await state.refreshPersistedData();
+
+      expect(
+        state.takeNotifications(),
+        contains(
+          'New lecturer message for Project discussion: '
+          'Please use the updated meeting link.',
+        ),
+      );
+      expect(
+        state.requests.single.lecturerMessage,
+        'Please use the updated meeting link.',
+      );
+    },
+  );
+
   testWidgets('Student can open a consultation request dialog', (
     WidgetTester tester,
   ) async {
@@ -54,8 +298,20 @@ void main() {
       'new.student@example.edu',
     );
     await tester.enterText(find.byType(TextField).at(4), '290099');
-    await tester.enterText(find.byType(TextField).at(5), 'secure-password');
-    await tester.enterText(find.byType(TextField).at(6), 'secure-password');
+    await tester.enterText(find.byType(TextField).at(5), 'weakpass');
+    await tester.enterText(find.byType(TextField).at(6), 'weakpass');
+    await tester.ensureVisible(find.text('Register').last);
+    await tester.tap(find.text('Register').last);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Password must include an uppercase letter, a lowercase letter, a number, and a symbol.',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.enterText(find.byType(TextField).at(5), 'Secure-password1');
+    await tester.enterText(find.byType(TextField).at(6), 'Secure-password1');
     await tester.ensureVisible(find.text('Register').last);
     await tester.tap(find.text('Register').last);
     await tester.pumpAndSettle();
@@ -290,21 +546,115 @@ AuthApi _studentAuthApi() {
   return AuthApi(
     client: MockClient((request) async {
       final body = jsonDecode(request.body) as Map<String, dynamic>;
-      expect(body['action'], 'login');
-      expect(body['role'], 'student');
-      expect(body['identifier'], '290001');
+      if (request.url.path.endsWith('auth.php')) {
+        expect(body['action'], 'login');
+        expect(body['role'], 'student');
+        expect(body['identifier'], '290001');
+        return http.Response(
+          jsonEncode({
+            'token': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            'user': {
+              'id': 'student-1',
+              'name': 'Student A',
+              'email': 'student@uum.edu',
+              'matric_no': '290001',
+              'role': 'student',
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (body['action'] == 'load') {
+        final date = DateTime.now()
+            .add(const Duration(days: 1))
+            .toIso8601String()
+            .substring(0, 10);
+        return http.Response(
+          jsonEncode({
+            'users': [
+              {
+                'id': 'student-1',
+                'name': 'Student A',
+                'email': 'student@uum.edu',
+                'role': 'student',
+                'matric_no': '290001',
+              },
+              {
+                'id': 'lecturer-1',
+                'name': 'Dr. Lecturer A',
+                'email': 'lecturer@uum.edu',
+                'role': 'lecturer',
+                'staff_id': 'L001',
+              },
+              {
+                'id': 'lecturer-2',
+                'name': 'Dr. Lecturer B',
+                'email': 'lecturer2@uum.edu',
+                'role': 'lecturer',
+                'staff_id': 'L002',
+              },
+              {
+                'id': 'lecturer-3',
+                'name': 'Dr. Lecturer C',
+                'email': 'lecturer3@uum.edu',
+                'role': 'lecturer',
+                'staff_id': 'L003',
+              },
+            ],
+            'slots': [
+              {
+                'id': 'slot-1',
+                'lecturer_id': 'lecturer-1',
+                'date': date,
+                'start_time': '09:00',
+                'end_time': '09:30',
+                'mode': 'online',
+                'location': null,
+                'meeting_link': 'https://example.com/meeting-a',
+              },
+              {
+                'id': 'slot-2',
+                'lecturer_id': 'lecturer-1',
+                'date': date,
+                'start_time': '14:00',
+                'end_time': '14:30',
+                'mode': 'faceToFace',
+                'location': 'Room B-12',
+                'meeting_link': null,
+              },
+            ],
+            'requests': [
+              {
+                'id': 'request-1',
+                'student_id': 'student-1',
+                'slot_id': 'slot-1',
+                'topic': 'Project requirements',
+                'mode': 'online',
+                'status': 'pending',
+                'lecturer_message': '',
+              },
+            ],
+            'reminders': [],
+          }),
+          200,
+        );
+      }
+      expect(request.headers['authorization'], startsWith('Bearer '));
+      expect(body['action'], 'request_create');
       return http.Response(
         jsonEncode({
-          'user': {
-            'id': 'student-1',
-            'name': 'Student A',
-            'email': 'student@uum.edu',
-            'matric_no': '290001',
-            'role': 'student',
+          'request': {
+            'id': 'request-2',
+            'student_id': 'student-1',
+            'slot_id': body['slot_id'],
+            'topic': body['topic'],
+            'mode': body['mode'],
+            'status': 'pending',
+            'lecturer_message': '',
           },
         }),
-        200,
-        headers: {'content-type': 'application/json'},
+        201,
       );
     }),
   );

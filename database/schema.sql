@@ -47,6 +47,19 @@ CREATE TABLE IF NOT EXISTS admins (
   UNIQUE KEY uq_admins_email (email)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS auth_tokens (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  token_hash CHAR(64) NOT NULL,
+  role ENUM('student', 'lecturer', 'admin') NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  expires_at DATETIME NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_auth_tokens_hash (token_hash),
+  KEY idx_auth_tokens_user (role, user_id),
+  KEY idx_auth_tokens_expiry (expires_at)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS consultation_slots (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   lecturer_id BIGINT UNSIGNED NOT NULL,
@@ -78,6 +91,7 @@ CREATE TABLE IF NOT EXISTS consultation_requests (
   mode ENUM('faceToFace', 'online') NOT NULL,
   status ENUM('pending', 'approved', 'rejected', 'completed', 'cancelled')
     NOT NULL DEFAULT 'pending',
+  lecturer_message VARCHAR(500) NOT NULL DEFAULT '',
   active_slot_id BIGINT UNSIGNED
     GENERATED ALWAYS AS (
       CASE
@@ -100,9 +114,29 @@ CREATE TABLE IF NOT EXISTS consultation_requests (
     ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS consultation_reminders (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  request_id BIGINT UNSIGNED NOT NULL,
+  recipient_role ENUM('student', 'lecturer') NOT NULL,
+  recipient_id BIGINT UNSIGNED NOT NULL,
+  reminder_type ENUM('24h', '30m') NOT NULL,
+  due_at DATETIME NOT NULL,
+  delivered_at DATETIME NULL,
+  dismissed_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_reminder_recipient_type (
+    request_id, recipient_role, recipient_id, reminder_type
+  ),
+  KEY idx_reminders_due (recipient_role, recipient_id, due_at, dismissed_at),
+  CONSTRAINT fk_reminders_request
+    FOREIGN KEY (request_id) REFERENCES consultation_requests (id)
+    ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 INSERT IGNORE INTO admins (name, email, password_hash)
 VALUES (
   'System Admin',
   'admin@uum.edu',
-  '$2y$10$Gde8qC1deC96juw5trOMTeDeK/bj311VhK7S21DeEg2K/giq3RYBC'
+  '$2y$10$GYRDCWRkJCybyqFDxcbxJ.AY1GcDKsZ.C5jbTkfA5bj9w/sgQnxc2'
 );

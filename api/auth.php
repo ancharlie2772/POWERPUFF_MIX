@@ -13,7 +13,7 @@ if ($origin !== '') {
 }
 
 header('Access-Control-Allow-Methods: POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type');
+header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
 function respond(int $status, array $body): never
 {
@@ -68,6 +68,7 @@ try {
     error_log('Database connection failed: ' . $error->getMessage());
     respond(503, ['message' => 'Database unavailable. Check XAMPP and database settings.']);
 }
+$pdo->exec('DELETE FROM auth_tokens WHERE expires_at <= UTC_TIMESTAMP()');
 
 if ($action === 'login') {
     if (!isset($roleIdentifiers[$role])) {
@@ -101,9 +102,20 @@ if ($action === 'login') {
     }
 
     unset($user['password_hash']);
-    $user['id'] = (string) $user['id'];
+    $userId = (int) $user['id'];
+    $token = bin2hex(random_bytes(32));
+    $tokenInsert = $pdo->prepare(
+        'INSERT INTO auth_tokens (token_hash, role, user_id, expires_at)
+         VALUES (:token_hash, :role, :user_id, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 DAY))'
+    );
+    $tokenInsert->execute([
+        'token_hash' => hash('sha256', $token),
+        'role' => $role,
+        'user_id' => $userId,
+    ]);
+    $user['id'] = $role . '-' . $userId;
     $user['role'] = $role;
-    respond(200, ['user' => $user]);
+    respond(200, ['user' => $user, 'token' => $token]);
 }
 
 if ($action === 'register') {
@@ -124,8 +136,12 @@ if ($action === 'register') {
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 254) {
         respond(422, ['message' => 'Enter a valid email address.']);
     }
-    if (strlen($plainPassword) < 8) {
-        respond(422, ['message' => 'Password must be at least 8 characters.']);
+    if (strlen($plainPassword) < 8 ||
+        !preg_match('/[A-Z]/', $plainPassword) ||
+        !preg_match('/[a-z]/', $plainPassword) ||
+        !preg_match('/[0-9]/', $plainPassword) ||
+        !preg_match('/[^A-Za-z0-9\s]/', $plainPassword)) {
+        respond(422, ['message' => 'Password must be at least 8 characters and include an uppercase letter, a lowercase letter, a number, and a symbol.']);
     }
     if ($identifier === '' || strlen($identifier) > 50) {
         respond(422, ['message' => 'Enter a valid student or lecturer ID.']);
